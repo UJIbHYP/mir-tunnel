@@ -1,0 +1,83 @@
+{
+  "log": {
+    "level": "info",
+    "disabled": false,
+    "output": "singbox_socks.log",
+    "timestamp": true
+  },
+  "dns": {
+    "strategy": "prefer_ipv4",
+    "servers": [
+      {
+        "type": "https",
+        "tag": "out-dns",
+        "server": "9.9.9.9"
+      },
+      {
+        "type": "local",
+        "tag": "local-resolver"
+      }
+    ]
+  },
+  "experimental": {
+    "clash_api": {
+      "external_controller": "127.0.0.1:9090",
+      "secret": "REPLACE_WITH_YOUR_CLASH_API_SECRET",
+      "default_mode": "rule"
+    },
+    "cache_file": {
+      "enabled": true
+    }
+  },
+  "inbounds": [
+    {
+      "type": "socks",
+      "tag": "socks-in",
+      "listen": "127.0.0.1",
+      "listen_port": 1180
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "selector",
+      "tag": "GLOBAL",
+      "outbounds": ["direct"],
+      "default": "direct"
+    },
+    {
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "out-dns",
+    "auto_detect_interface": false,
+    "final": "GLOBAL",
+    "rules": [
+      {
+        "ip_cidr": [
+          "127.0.0.0/8",
+          "100.64.0.0/10",
+          "169.254.0.0/16",
+          "192.168.0.0/16",
+          "10.0.0.0/8"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "domain_suffix": [
+          "ru"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "port": 53,
+        "action": "hijack-dns"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      }
+    ]
+  }
+}

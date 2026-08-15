@@ -1,0 +1,124 @@
+{
+  "log": {
+    "level": "info",
+    "disabled": false,
+    "output": "box.log",
+    "timestamp": true
+  },
+  "dns": {
+    "strategy": "prefer_ipv4",
+    "servers": [
+      {
+        "type": "https",
+        "tag": "out-dns",
+        "server": "9.9.9.9"
+      },
+      {
+        "type": "local",
+        "tag": "local-resolver"
+      }
+    ]
+  },
+  "experimental": {
+    "clash_api": {
+      "external_controller": "0.0.0.0:9090",
+      "secret": "REPLACE_WITH_YOUR_CLASH_API_SECRET",
+      "default_mode": "rule",
+      "external_ui": "ui",
+      "external_ui_download_url": "https://github.com/MetaCubeX/yacd/archive/gh-pages.zip"
+    },
+    "cache_file": {
+      "enabled": true
+    }
+  },
+  "inbounds": [
+    {
+      "address": ["172.19.0.1/28"],
+      "mtu": 1320,
+      "stack": "system",
+      "interface_name": "proxy0",
+      "auto_route": true,
+      "strict_route": true,
+      "endpoint_independent_nat": true,
+      "tag": "tun-in",
+      "type": "tun"
+    },
+    {
+      "type": "socks",
+      "tag": "socks-in",
+      "listen": "127.0.0.1",
+      "listen_port": 1180
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "selector",
+      "tag": "GLOBAL",
+      "outbounds": ["direct"],
+      "default": "direct"
+    },
+    {
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "out-dns",
+    "auto_detect_interface": true,
+    "final": "GLOBAL",
+    "rule_set": [
+      {
+        "tag": "geoip-ru",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://cdn.jsdelivr.net/gh/SagerNet/sing-geoip@rule-set/geoip-ru.srs",
+        "update_interval": "7d"
+      },
+      {
+        "tag": "geosite-category-ru",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://cdn.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-category-ru.srs",
+        "update_interval": "7d"
+      }
+    ],
+    "rules": [
+      {
+        "process_name": ["client"],
+        "outbound": "direct"
+      },
+      {
+        "process_path": "/home/ilnur/.local/bin/cs2-launch.sh",
+        "outbound": "direct"
+      },
+      {
+        "ip_cidr": [
+          "127.0.0.0/8",
+          "100.64.0.0/10",
+          "169.254.0.0/16",
+          "192.168.0.0/16",
+          "10.0.0.0/8",
+          "10.33.65.41/32",
+          "10.33.65.42/32",
+          "10.33.69.41/32",
+          "91.227.93.147/32",
+          "91.227.93.247/32",
+          "91.227.93.184/32"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "rule_set": "geoip-ru",
+        "outbound": "direct"
+      },
+      {
+        "rule_set": "geosite-category-ru",
+        "outbound": "direct"
+      }
+    ]
+  }
+}

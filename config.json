@@ -1,0 +1,122 @@
+{
+  "log": {
+    "level": "info",
+    "disabled": false,
+    "output": "/data/adb/box/run/sing-box.log"
+  },
+  "dns": {
+    "strategy": "prefer_ipv4",
+    "servers": [
+      {
+        "type": "https",
+        "tag": "out-dns",
+        "server": "9.9.9.9",
+        "server_port": 443,
+        "path": "/dns-query",
+        "tls": {},
+        "domain_strategy": "prefer_ipv4"
+      },
+      {
+        "type": "local",
+        "tag": "local-resolver"
+      }
+    ]
+  },
+ 
+  "inbounds": [
+    {
+      "type": "socks",
+      "tag": "socks-in",
+      "listen": "127.0.0.1",
+      "listen_port": 1180
+    }
+    
+  ],
+  "outbounds": [
+    {
+      "type": "selector",
+      "tag": "GLOBAL",
+      "outbounds": [
+        "local"
+      ]
+    },
+    {
+      "domain_strategy": "prefer_ipv4",
+      "flow": "xtls-rprx-vision",
+      "packet_encoding": "xudp",
+      "server": "127.0.0.1",
+      "server_port": 9000,
+      "tcp_fast_open": true,
+      "tcp_multi_path": true,
+      "tls": {
+        "enabled": true,
+        "insecure": false,
+        "reality": {
+          "enabled": true,
+          "public_key": "REPLACE_WITH_YOUR_REALITY_PUBLIC_KEY",
+          "short_id": "REPLACE_WITH_YOUR_SHORT_ID"
+        },
+        "server_name": "akashi.vk-portal.net",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "udp_fragment": true,
+      "uuid": "REPLACE_WITH_YOUR_UUID",
+      "tag": "local",
+      "type": "vless"
+    },
+    {
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "auto_detect_interface": false,
+    "final": "GLOBAL",
+    "default_domain_resolver": "out-dns",
+    "rules": [
+      {
+        "domain_suffix": [
+          "ru"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "process_name": [
+          "vk-client"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "process_path": "/data/data/com.termux/files/home/vk-client",
+        "outbound": "direct"
+      },
+      {
+        "ip_cidr": [
+          "127.0.0.0/8",
+          "100.64.0.0/10",
+          "169.254.0.0/16",
+          "192.168.0.0/16",
+          "10.0.0.0/8",
+          "10.33.65.41/32",
+          "10.33.65.42/32",
+          "10.33.69.41/32",
+          "91.227.93.147/32",
+          "91.227.93.247/32",
+          "91.227.93.184/32"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "port": 53,
+        "action": "hijack-dns"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      }
+    ]
+  }
+}
