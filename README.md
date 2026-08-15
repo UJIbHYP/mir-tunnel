@@ -391,7 +391,5 @@ MIT (см. `LICENSE`). Используемые компоненты распр�
 - [sing-box](https://github.com/SagerNet/sing-box)
 - [Xray-core](https://github.com/XTLS/Xray-core)
 - [Magisk](https://github.com/topjohnwu/Magisk)
-
+- [BOX](https://github.com/taamarin/box_for_magisk)
 ---
-
-*Документ описывает поведение кода в репозитории; при расхождении с устройством ориентируйтесь на фактические скрипты и `module.prop`.*
