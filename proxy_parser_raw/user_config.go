@@ -180,6 +180,10 @@ func mergeUserConfig(dst, src *fileConfig) {
 	if strings.TrimSpace(src.ProbeEngine) != "" {
 		dst.ProbeEngine = strings.TrimSpace(src.ProbeEngine)
 	}
+	dst.SubscriptionUseTextproxy = src.SubscriptionUseTextproxy
+	if strings.TrimSpace(src.SubscriptionTextproxyLang) != "" {
+		dst.SubscriptionTextproxyLang = strings.TrimSpace(src.SubscriptionTextproxyLang)
+	}
 	mergeModuleSettings(dst, src)
 }
 
@@ -286,21 +290,23 @@ func defaultRuntimeConfig(moduleDir string) fileConfig {
 		testURLs = sharedTestURLs
 	}
 	return fileConfig{
-		TestURLs:                 append([]string(nil), testURLs...),
-		SubscriptionURLs:         append([]string(nil), resolveSubscriptionURLs(moduleDir, nil)...),
-		Base64Encode:             true,
-		XrayStartupWaitSec:       0,
-		XrayTestTimeoutSec:       0,
-		MaxWorkers:               16,
-		ProbeSingboxMaxParallel:  0,
-		RefreshIntervalSec:       0,
-		XrayLogLevel:             "warning",
-		SingboxConfig:            filepath.Join(moduleDir, "config.json"),
-		LogFile:                  defaultLogFileForPlatform(moduleDir),
-		TopOut:                   35,
-		RussiaExitMax:            0,
-		SkipExitCountryRename:    false,
-		SkipGeoIPLookup:          false,
+		TestURLs:                  append([]string(nil), testURLs...),
+		SubscriptionURLs:          append([]string(nil), resolveSubscriptionURLs(moduleDir, nil)...),
+		Base64Encode:              true,
+		XrayStartupWaitSec:        0,
+		XrayTestTimeoutSec:        0,
+		MaxWorkers:                16,
+		ProbeSingboxMaxParallel:   0,
+		RefreshIntervalSec:        0,
+		XrayLogLevel:              "warning",
+		SingboxConfig:             filepath.Join(moduleDir, "config.json"),
+		LogFile:                   defaultLogFileForPlatform(moduleDir),
+		TopOut:                    35,
+		RussiaExitMax:             0,
+		SkipExitCountryRename:     false,
+		SkipGeoIPLookup:           false,
+		SubscriptionUseTextproxy:  false,
+		SubscriptionTextproxyLang: "de-de",
 		Peer:                     "",
 		Listen:                   "127.0.0.1:9000",
 		VKTunnelCaptchaWaitSec:   15,
@@ -401,6 +407,7 @@ func exportShellConfig(moduleDir string) {
 	}
 	fmt.Printf("MIR_TUNNEL_TOP_OUT=%d\n", cfg.TopOut)
 	fmt.Println("export MIR_TUNNEL_TOP_OUT")
+	fmt.Printf("MIR_TUNNEL_SUBSCRIPTION_USE_TEXTPROXY=%d\n", bool01(cfg.SubscriptionUseTextproxy))
 	if s := strings.TrimSpace(cfg.LocalSubscriptionURL); s != "" {
 		fmt.Printf("MIR_TUNNEL_LOCAL_SUBSCRIPTION_URL=%s\n", shellQuote(s))
 		fmt.Println("export MIR_TUNNEL_LOCAL_SUBSCRIPTION_URL")

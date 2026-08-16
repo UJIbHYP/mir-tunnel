@@ -249,10 +249,11 @@ grace_stop() {
   log_lib "Остановка $name: завершено, pid-файл удалён"
 }
 
-mir_tunnel_vk_stop() {
-  grace_stop "$vktunnel_pid" "vk-tunnel"
-  rm -f "$vktunnel_pid"
-}
+# [VK-TUNNEL DISABLED]
+# mir_tunnel_vk_stop() {
+#   grace_stop "$vktunnel_pid" "vk-tunnel"
+#   rm -f "$vktunnel_pid"
+# }
 
 cycle_pid_file=$MODULE_PATH/cycle.pid
 action_bg_pid_file=$MODULE_PATH/.action_bg.pid
@@ -511,10 +512,9 @@ mir_tunnel_cycle_stop_workers_for_action() {
   sleep 1
 }
 
-# Полный сброс — Действие: VK закрыть, sing-box и парсер остановить.
+# Полный сброс — Действие: sing-box и парсер остановить (VK-tunnel отключён).
 mir_tunnel_cycle_stop_workers() {
   mir_tunnel_parser_stop_all
-  mir_tunnel_vk_stop
   grace_stop "$singbox_pid" "sing-box"
   sleep 1
 }
@@ -584,59 +584,59 @@ _wait_vk_listen() {
   return 1
 }
 
-start_vk() {
-  if [ ! -x "$vktunnel_binary" ]; then
-    log_lib "VK tunnel: нет client (vk-turn-proxy): $vktunnel_binary"
-    notify_user "Ошибка: нет client (vk-tunnel) в модуле system/bin/"
-    return 1
-  fi
-  _retry_max=${VK_START_RETRY_MAX:-3}
-  case "$_retry_max" in ''|*[!0-9]*) _retry_max=3 ;; esac
-  if [ "$_retry_max" -gt 10 ] 2>/dev/null; then
-    log_lib "VK tunnel: VK_START_RETRY_MAX=$_retry_max слишком велик — ограничиваю 10"
-    _retry_max=10
-  fi
-  _pause=${VK_START_RETRY_SLEEP_SEC:-5}
-  case "$_pause" in ''|*[!0-9]*) _pause=5 ;; esac
-  _vkn=${#VK_LINK}
-  _attempt=0
-  while [ "$_attempt" -lt "$_retry_max" ]; do
-    _attempt=$((_attempt + 1))
-    if [ "$_attempt" -gt 1 ]; then
-      log_lib "VK tunnel: повтор старта $_attempt/$_retry_max (пауза ${_pause}s перед новым client)"
-      notify_user "VK tunnel: повтор запуска $_attempt/$_retry_max…"
-      mir_tunnel_vk_stop
-      sleep "$_pause"
-    fi
-    # Эквивалентно: client -listen "$LISTEN" -peer "$PEER" -vk-link "…" -vless -n "$VLESS_THREADS"
-    log_lib "VK tunnel: старт (попытка $_attempt/$_retry_max) $vktunnel_binary peer=$PEER listen=$LISTEN threads=$VLESS_THREADS log=$vktunnel_log (vk-link ${_vkn} симв.)"
-    mir_tunnel_set_state "vk starting"
-    "$vktunnel_binary" \
-      -peer "$PEER" \
-      -vk-link "$VK_LINK" \
-      -listen "$LISTEN" -vless -n "$VLESS_THREADS" \
-      >>"$vktunnel_log" 2>&1 &
-    echo $! >"$vktunnel_pid"
-    log_lib "VK tunnel: pid $(cat "$vktunnel_pid")"
-    if _wait_vk_listen; then
-      _vkc=${VK_TUNNEL_CAPTCHA_WAIT_SEC:-15}
-      case "$_vkc" in ''|*[!0-9]*) _vkc=15 ;; esac
-      if [ "$_vkc" -gt 0 ] 2>/dev/null; then
-        log_lib "VK tunnel: пауза ${_vkc}s после LISTEN (капча / вход в сессию)"
-        notify_user "VK tunnel: подождите ${_vkc} с (капча в браузере)…"
-        sleep "$_vkc"
-      fi
-      log_lib "VK tunnel: старт OK (попытка $_attempt/$_retry_max)"
-      mir_tunnel_set_state "vk ready"
-      return 0
-    fi
-    log_lib "VK tunnel: попытка $_attempt/$_retry_max не удалась (процесс завершился или нет LISTEN $LISTEN за ${VK_LISTEN_WAIT_SEC:-35}s), см. $vktunnel_log"
-    mir_tunnel_vk_stop
-  done
-  log_lib "ERROR: vk-tunnel не поднялся за $_retry_max попыток (LISTEN/капча/сессия)"
-  notify_user "Ошибка: vk-tunnel не запустился ($_retry_max попыток), см. vktunnel.log"
-  return 1
-}
+# [VK-TUNNEL DISABLED]
+# start_vk() {
+#   if [ ! -x "$vktunnel_binary" ]; then
+#     log_lib "VK tunnel: нет client (vk-turn-proxy): $vktunnel_binary"
+#     notify_user "Ошибка: нет client (vk-tunnel) в модуле system/bin/"
+#     return 1
+#   fi
+#   _retry_max=${VK_START_RETRY_MAX:-3}
+#   case "$_retry_max" in ''|*[!0-9]*) _retry_max=3 ;; esac
+#   if [ "$_retry_max" -gt 10 ] 2>/dev/null; then
+#     log_lib "VK tunnel: VK_START_RETRY_MAX=$_retry_max слишком велик — ограничиваю 10"
+#     _retry_max=10
+#   fi
+#   _pause=${VK_START_RETRY_SLEEP_SEC:-5}
+#   case "$_pause" in ''|*[!0-9]*) _pause=5 ;; esac
+#   _vkn=${#VK_LINK}
+#   _attempt=0
+#   while [ "$_attempt" -lt "$_retry_max" ]; do
+#     _attempt=$((_attempt + 1))
+#     if [ "$_attempt" -gt 1 ]; then
+#       log_lib "VK tunnel: повтор старта $_attempt/$_retry_max (пауза ${_pause}s перед новым client)"
+#       notify_user "VK tunnel: повтор запуска $_attempt/$_retry_max…"
+#       mir_tunnel_vk_stop
+#       sleep "$_pause"
+#     fi
+#     log_lib "VK tunnel: старт (попытка $_attempt/$_retry_max) $vktunnel_binary peer=$PEER listen=$LISTEN threads=$VLESS_THREADS log=$vktunnel_log (vk-link ${_vkn} симв.)"
+#     mir_tunnel_set_state "vk starting"
+#     "$vktunnel_binary" \
+#       -peer "$PEER" \
+#       -vk-link "$VK_LINK" \
+#       -listen "$LISTEN" -vless -n "$VLESS_THREADS" \
+#       >>"$vktunnel_log" 2>&1 &
+#     echo $! >"$vktunnel_pid"
+#     log_lib "VK tunnel: pid $(cat "$vktunnel_pid")"
+#     if _wait_vk_listen; then
+#       _vkc=${VK_TUNNEL_CAPTCHA_WAIT_SEC:-15}
+#       case "$_vkc" in ''|*[!0-9]*) _vkc=15 ;; esac
+#       if [ "$_vkc" -gt 0 ] 2>/dev/null; then
+#         log_lib "VK tunnel: пауза ${_vkc}s после LISTEN (капча / вход в сессию)"
+#         notify_user "VK tunnel: подождите ${_vkc} с (капча в браузере)…"
+#         sleep "$_vkc"
+#       fi
+#       log_lib "VK tunnel: старт OK (попытка $_attempt/$_retry_max)"
+#       mir_tunnel_set_state "vk ready"
+#       return 0
+#     fi
+#     log_lib "VK tunnel: попытка $_attempt/$_retry_max не удалась (процесс завершился или нет LISTEN $LISTEN за ${VK_LISTEN_WAIT_SEC:-35}s), см. $vktunnel_log"
+#     mir_tunnel_vk_stop
+#   done
+#   log_lib "ERROR: vk-tunnel не поднялся за $_retry_max попыток (LISTEN/капча/сессия)"
+#   notify_user "Ошибка: vk-tunnel не запустился ($_retry_max попыток), см. vktunnel.log"
+#   return 1
+# }
 
 start_sing() {
   if [ ! -x "$singbox_binary" ]; then
@@ -663,29 +663,29 @@ start_sing() {
   notify_user "Этап: sing-box запущен"
 }
 
-# Запустить только если нет живого pid или порт LISTEN не открыт (раньше только pid → ложный «всё ок»).
-ensure_vk() {
-  _vh="${LISTEN%:*}"
-  _vp="${LISTEN##*:}"
-  log_lib "VK tunnel: ensure pid-файл=$vktunnel_pid LISTEN=$LISTEN"
-  if [ -f "$vktunnel_pid" ]; then
-    pid=$(cat "$vktunnel_pid" 2>/dev/null)
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      if _socks_tcp_open "$_vh" "$_vp"; then
-        log_lib "VK tunnel: уже работает pid=$pid, LISTEN доступен"
-        return 0
-      fi
-      log_lib "VK tunnel: pid=$pid жив, но порт $LISTEN не слушает — перезапуск"
-      notify_user "VK tunnel: процесс есть, порта нет — перезапуск…"
-      mir_tunnel_vk_stop
-      sleep 1
-    else
-      log_lib "VK tunnel: pid=$pid не жив — новый старт"
-      rm -f "$vktunnel_pid"
-    fi
-  fi
-  start_vk
-}
+# [VK-TUNNEL DISABLED]
+# ensure_vk() {
+#   _vh="${LISTEN%:*}"
+#   _vp="${LISTEN##*:}"
+#   log_lib "VK tunnel: ensure pid-файл=$vktunnel_pid LISTEN=$LISTEN"
+#   if [ -f "$vktunnel_pid" ]; then
+#     pid=$(cat "$vktunnel_pid" 2>/dev/null)
+#     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+#       if _socks_tcp_open "$_vh" "$_vp"; then
+#         log_lib "VK tunnel: уже работает pid=$pid, LISTEN доступен"
+#         return 0
+#       fi
+#       log_lib "VK tunnel: pid=$pid жив, но порт $LISTEN не слушает — перезапуск"
+#       notify_user "VK tunnel: процесс есть, порта нет — перезапуск…"
+#       mir_tunnel_vk_stop
+#       sleep 1
+#     else
+#       log_lib "VK tunnel: pid=$pid не жив — новый старт"
+#       rm -f "$vktunnel_pid"
+#     fi
+#   fi
+#   start_vk
+# }
 
 ensure_sing() {
   log_lib "sing-box: ensure pid-файл=$singbox_pid"
@@ -1307,13 +1307,14 @@ wait_socks_port() {
     _try=$((_restart_done + 1))
     notify_user "Перезапуск vk-tunnel: нет интернета через SOCKS (восстановление $_try/$_vkmax)…"
     log_lib "SOCKS: перезапуск vk-tunnel (и при SOCKS_FAIL_RESTART_SING=$_rsing — sing-box), восстановление $_try/$_vkmax"
-    mir_tunnel_vk_stop
-    sleep 2
-    if ! start_vk; then
-      log_lib "ERROR: start_vk после сбоя пробы не удался"
-      notify_user "Ошибка: не удалось поднять vk-tunnel после перезапуска"
-      return 1
-    fi
+    # [VK-TUNNEL DISABLED] mir_tunnel_vk_stop + start_vk отключены; только sing-box restart при _rsing=1.
+    # mir_tunnel_vk_stop
+    # sleep 2
+    # if ! start_vk; then
+    #   log_lib "ERROR: start_vk после сбоя пробы не удался"
+    #   notify_user "Ошибка: не удалось поднять vk-tunnel после перезапуска"
+    #   return 1
+    # fi
     if [ "$_rsing" = 1 ]; then
       grace_stop "$singbox_pid" "sing-box"
       sleep 1

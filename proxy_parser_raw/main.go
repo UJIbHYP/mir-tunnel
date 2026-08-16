@@ -72,6 +72,11 @@ type fileConfig struct {
 	BoxSingboxServiceScript string `json:"box_singbox_service_script"`
 	// ProbeEngine: движок проверки узлов — xray (по умолчанию) или singbox; переопределение: query /refresh?probe_engine=sing-box|xray, env MIR_TUNNEL_PROBE_ENGINE.
 	ProbeEngine string `json:"probe_engine"`
+	// SubscriptionUseTextproxy: скачивать подписки через Yandex turbopages (обход блокировок github raw и т.п.)
+	// как fallback, если plain/bind/SOCKS вернули пустой ответ.
+	SubscriptionUseTextproxy bool `json:"subscription_use_textproxy"`
+	// SubscriptionTextproxyLang: язык-пара для Yandex Translate (дефолт "de-de").
+	SubscriptionTextproxyLang string `json:"subscription_textproxy_lang"`
 
 	// Ниже — настройки модуля (shell): один файл parser_subscriptions.json, см. -export-shell.
 	Peer                     string `json:"peer,omitempty"`
@@ -633,6 +638,7 @@ func refresh(ctx context.Context, moduleDir string, base *fileConfig, proxyURL, 
 	fetched, fetchOK, urlsTried := fetchAllSubscriptionURLs(
 		ctx, subURLs, localNorm, plainClient, legacyClient, bindFallbackClient, subFetchProxy,
 		fetchWorkers, onFetchProgress,
+		cfg.SubscriptionUseTextproxy, cfg.SubscriptionTextproxyLang, bindIface,
 	)
 	st.setFetchProgress(gen, urlsTried, urlsTotal, fetchOK)
 	if err := ctx.Err(); err != nil {

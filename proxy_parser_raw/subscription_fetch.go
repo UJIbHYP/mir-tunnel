@@ -114,8 +114,16 @@ func buildPlainSubscriptionClient(timeout time.Duration) (*http.Client, error) {
 	return newHTTPClient("", timeout, "")
 }
 
+// turbopagesOpts — параметры fallback-скачивания через Yandex turbopages.
+type turbopagesOpts struct {
+	enabled  bool
+	lang     string
+	bindIface string
+}
+
 // fetchRemoteSubscriptionBody: при UP proxy0/tun0 — plain HTTP; при пустом — bindIface (мобильный) или SOCKS/VK.
-func fetchRemoteSubscriptionBody(ctx context.Context, rawURL string, plainClient, legacy, bindFallback *http.Client, socksProxyURL string) (body []byte, via string) {
+// Если opts.enabled и все предыдущие способы дали пустой ответ — финальный fallback через Yandex turbopages.
+func fetchRemoteSubscriptionBody(ctx context.Context, rawURL string, plainClient, legacy, bindFallback *http.Client, socksProxyURL string, tpOpts turbopagesOpts) (body []byte, via string) {
 	if urlHostIsLoopback(rawURL) {
 		if legacy == nil {
 			return nil, ""
@@ -144,6 +152,13 @@ func fetchRemoteSubscriptionBody(ctx context.Context, rawURL string, plainClient
 				return b, "SOCKS/VK"
 			}
 		}
+		if tpOpts.enabled {
+			b, err := fetchViaTurbopages(ctx, rawURL, tpOpts.bindIface, tpOpts.lang)
+			if err == nil && len(b) > 0 {
+				return b, "turbopages"
+			}
+			debugf("turbopages fetch empty/err url=%s err=%v", rawURL, err)
+		}
 		return nil, ""
 	}
 	if legacy != nil {
@@ -154,6 +169,14 @@ func fetchRemoteSubscriptionBody(ctx context.Context, rawURL string, plainClient
 			}
 			return b, "direct+bind"
 		}
+	}
+	// turbopages: последний шанс (нет plain-клиента, legacy тоже пуст или отсутствует).
+	if tpOpts.enabled {
+		b, err := fetchViaTurbopages(ctx, rawURL, tpOpts.bindIface, tpOpts.lang)
+		if err == nil && len(b) > 0 {
+			return b, "turbopages"
+		}
+		debugf("turbopages fetch empty/err url=%s err=%v", rawURL, err)
 	}
 	return nil, ""
 }
@@ -167,7 +190,9 @@ func fetchAllSubscriptionURLs(
 	socksProxyURL string,
 	workers int,
 	onProgress func(urlsTried, urlsTotal, fetchOK, lineCount int),
+	useTextproxy bool, textproxyLang, bindIface string,
 ) (items []subscriptionLineItem, fetchOK, urlsTried int) {
+	tpOpts := turbopagesOpts{enabled: useTextproxy, lang: textproxyLang, bindIface: bindIface}
 	total := len(urls)
 	if total == 0 {
 		return nil, 0, 0
@@ -209,7 +234,7 @@ func fetchAllSubscriptionURLs(
 			if ctx.Err() != nil {
 				return
 			}
-			body, via := fetchRemoteSubscriptionBody(ctx, j.url, plainClient, legacyClient, bindFallbackClient, socksProxyURL)
+			body, via := fetchRemoteSubscriptionBody(ctx, j.url, plainClient, legacyClient, bindFallbackClient, socksProxyURL, tpOpts)
 			triedAtomic.Add(1)
 			if len(body) == 0 {
 				notify(false)

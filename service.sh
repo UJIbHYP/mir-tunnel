@@ -39,19 +39,20 @@ else
   _parser_ok=0
 fi
 
-if [ "${BOOT_START_VK:-1}" = 1 ]; then
-  if [ "${_parser_ok:-0}" = 1 ]; then
-    if ensure_vk; then
-      log_lib "boot: vk-tunnel ensured"
-    else
-      log_lib "boot: vk-tunnel ensure failed (см. vktunnel.log; позже — Действие / фон)"
-    fi
-  else
-    log_lib "boot: ensure_vk пропущен — парсер не слушает порт"
-  fi
-else
-  log_lib "boot: BOOT_START_VK=0 — vk-tunnel не поднимаем"
-fi
+# [VK-TUNNEL DISABLED — подписки через yandex-proxy / прямые интерфейсы]
+# if [ "${BOOT_START_VK:-1}" = 1 ]; then
+#   if [ "${_parser_ok:-0}" = 1 ]; then
+#     if ensure_vk; then
+#       log_lib "boot: vk-tunnel ensured"
+#     else
+#       log_lib "boot: vk-tunnel ensure failed (см. vktunnel.log; позже — Действие / фон)"
+#     fi
+#   else
+#     log_lib "boot: ensure_vk пропущен — парсер не слушает порт"
+#   fi
+# else
+#   log_lib "boot: BOOT_START_VK=0 — vk-tunnel не поднимаем"
+# fi
 
 _refint=${REFRESH_INTERVAL_SEC:-0}
 if [ "$_refint" -gt 0 ] 2>/dev/null; then
