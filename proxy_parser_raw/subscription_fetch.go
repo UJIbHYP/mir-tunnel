@@ -103,9 +103,9 @@ func listSubscriptionTunIfaces() []string {
 
 func subscriptionFetchLabel(tunIfaces []string) string {
 	if len(tunIfaces) == 0 {
-		return "подписки: SOCKS/VK (нет UP proxy0/tun0)"
+		return "подписки: нет UP proxy0/tun0 — turbopages (основной) / SOCKS-VK (fallback)"
 	}
-	return "подписки: VPN UP (" + strings.Join(tunIfaces, "+") + ") — plain HTTP; при пустом — mobile bind или SOCKS/VK"
+	return "подписки: VPN UP (" + strings.Join(tunIfaces, "+") + ") — plain HTTP; при пустом — mobile bind / turbopages / SOCKS"
 }
 
 // buildPlainSubscriptionClient: GET через системную маршрутизацию (трафик Box/proxy0 по таблице маршрутов).
@@ -114,15 +114,29 @@ func buildPlainSubscriptionClient(timeout time.Duration) (*http.Client, error) {
 	return newHTTPClient("", timeout, "")
 }
 
-// turbopagesOpts — параметры fallback-скачивания через Yandex turbopages.
+// turbopagesOpts — параметры скачивания через Yandex turbopages.
 type turbopagesOpts struct {
-	enabled  bool
-	lang     string
+	enabled   bool
+	lang      string
 	bindIface string
 }
 
-// fetchRemoteSubscriptionBody: при UP proxy0/tun0 — plain HTTP; при пустом — bindIface (мобильный) или SOCKS/VK.
-// Если opts.enabled и все предыдущие способы дали пустой ответ — финальный fallback через Yandex turbopages.
+// tryTurbopages: единая попытка скачивания через Yandex turbopages (основной способ без tun,
+// финальный fallback при UP proxy0/tun0).
+func tryTurbopages(ctx context.Context, rawURL string, tpOpts turbopagesOpts) ([]byte, string) {
+	if !tpOpts.enabled {
+		return nil, ""
+	}
+	b, err := fetchViaTurbopages(ctx, rawURL, tpOpts.bindIface, tpOpts.lang)
+	if err == nil && len(b) > 0 {
+		return b, "turbopages"
+	}
+	debugf("turbopages fetch empty/err url=%s err=%v", rawURL, err)
+	return nil, ""
+}
+
+// fetchRemoteSubscriptionBody: при UP proxy0/tun0 — plain HTTP (затем mobile bind / SOCKS / turbopages);
+// при отсутствии tun — Yandex turbopages как основной способ, затем SOCKS/VK или direct+bind как fallback.
 func fetchRemoteSubscriptionBody(ctx context.Context, rawURL string, plainClient, legacy, bindFallback *http.Client, socksProxyURL string, tpOpts turbopagesOpts) (body []byte, via string) {
 	if urlHostIsLoopback(rawURL) {
 		if legacy == nil {
@@ -152,14 +166,15 @@ func fetchRemoteSubscriptionBody(ctx context.Context, rawURL string, plainClient
 				return b, "SOCKS/VK"
 			}
 		}
-		if tpOpts.enabled {
-			b, err := fetchViaTurbopages(ctx, rawURL, tpOpts.bindIface, tpOpts.lang)
-			if err == nil && len(b) > 0 {
-				return b, "turbopages"
-			}
-			debugf("turbopages fetch empty/err url=%s err=%v", rawURL, err)
+		if b, v := tryTurbopages(ctx, rawURL, tpOpts); len(b) > 0 {
+			return b, v
 		}
 		return nil, ""
+	}
+	// Нет plain-клиента (нет UP proxy0/tun0): основной способ — Yandex turbopages (обход блокировок),
+	// затем legacy (SOCKS/VK или direct+bind) как fallback.
+	if b, v := tryTurbopages(ctx, rawURL, tpOpts); len(b) > 0 {
+		return b, v
 	}
 	if legacy != nil {
 		b := fetchBody(ctx, legacy, rawURL)
@@ -169,14 +184,6 @@ func fetchRemoteSubscriptionBody(ctx context.Context, rawURL string, plainClient
 			}
 			return b, "direct+bind"
 		}
-	}
-	// turbopages: последний шанс (нет plain-клиента, legacy тоже пуст или отсутствует).
-	if tpOpts.enabled {
-		b, err := fetchViaTurbopages(ctx, rawURL, tpOpts.bindIface, tpOpts.lang)
-		if err == nil && len(b) > 0 {
-			return b, "turbopages"
-		}
-		debugf("turbopages fetch empty/err url=%s err=%v", rawURL, err)
 	}
 	return nil, ""
 }

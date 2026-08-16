@@ -1,7 +1,8 @@
 #!/system/bin/sh
-# Общий цикл: parser → (VPN HTTP) → при отсутствии tun0/proxy0 → sing-box + SOCKS → /refresh.
-# VK-tunnel удалён: подписки качаются через plain HTTP (при UP proxy0/tun0) или turbopages-fallback
-# (subscription_use_textproxy=true в parser_subscriptions.json) через физический интерфейс.
+# Общий цикл: parser → (VPN HTTP при UP proxy0/tun0) → при отсутствии tun — Yandex turbopages.
+# VK-tunnel удалён: подписки качаются через plain HTTP (при UP proxy0/tun0) или turbopages
+# (subscription_use_textproxy=true в parser_subscriptions.json) через физический интерфейс;
+# если turbopages выключен — старый fallback sing-box + SOCKS.
 # Перед вызовом: export MODULE_PATH и source mir_tunnel_lib.sh.
 
 mir_tunnel_cycle_refresh_core() {
@@ -41,7 +42,17 @@ mir_tunnel_cycle_refresh_core() {
     return 1
   fi
 
-  # Нет UP proxy0/tun0: запускаем sing-box напрямую (SOCKS), подписки через turbopages-fallback или bind-iface.
+  # Нет UP proxy0/tun0: подписки через Yandex turbopages (обход блокировок, subscription_use_textproxy=true),
+  # probe — напрямую через физический интерфейс (SOCKS/VK-цепочка не нужна).
+  if [ "${MIR_TUNNEL_SUBSCRIPTION_USE_TEXTPROXY:-0}" = 1 ]; then
+    log_lib "cycle: нет UP proxy0/tun0 — подписки через Yandex turbopages (bind iface), без SOCKS/VK"
+    mir_tunnel_set_state "refresh via turbopages"
+    notify_user "Подписки через Yandex turbopages…"
+    do_refresh || return 1
+    return 0
+  fi
+
+  # Fallback без turbopages: запускаем sing-box напрямую (SOCKS), подписки через SOCKS/VK или bind-iface.
   log_lib "cycle: нет UP proxy0/tun0 — sing-box + SOCKS перед refresh (VK-tunnel отключён)"
   mir_tunnel_set_state "refresh via sing-box"
   grace_stop "$singbox_pid" "sing-box"

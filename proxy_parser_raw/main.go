@@ -73,7 +73,7 @@ type fileConfig struct {
 	// ProbeEngine: движок проверки узлов — xray (по умолчанию) или singbox; переопределение: query /refresh?probe_engine=sing-box|xray, env MIR_TUNNEL_PROBE_ENGINE.
 	ProbeEngine string `json:"probe_engine"`
 	// SubscriptionUseTextproxy: скачивать подписки через Yandex turbopages (обход блокировок github raw и т.п.)
-	// как fallback, если plain/bind/SOCKS вернули пустой ответ.
+	// — основной способ при отсутствии UP proxy0/tun0; при UP — финальный fallback после plain/bind/SOCKS.
 	SubscriptionUseTextproxy bool `json:"subscription_use_textproxy"`
 	// SubscriptionTextproxyLang: язык-пара для Yandex Translate (дефолт "de-de").
 	SubscriptionTextproxyLang string `json:"subscription_textproxy_lang"`

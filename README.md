@@ -228,8 +228,8 @@ Env (`MIR_TUNNEL_TOP_OUT`, `MIR_TUNNEL_TARGET_SUBNETS`, …) по-прежнем
 
 1. **`mir_tunnel_ensure_parser`**.
 2. Если поднят **`proxy0`/`tun0`** (Box/VPN) — сразу **`do_refresh`** через VPN, **VK/sing-box не поднимаются**.
-3. Иначе — **`start_vk`** → **`start_sing`** → ожидание SOCKS → **`do_refresh`** (`POST .../refresh?sync=1`).
-4. После успеха **sing-box и vk-tunnel останавливаются** (vk можно оставить: **`MIR_TUNNEL_VK_KEEP_AFTER_REFRESH=1`**).
+3. Иначе при **`subscription_use_textproxy=true`** — **`do_refresh`**, подписки качаются через **Yandex turbopages** (bind к физическому интерфейсу), probe — напрямую.
+4. Если turbopages выключен — старый путь **`start_sing`** → ожидание SOCKS → **`do_refresh`** (`POST .../refresh?sync=1`), после успеха sing-box останавливается.
 
 `cycle_refresh.sh` в фоне (из `service.sh`) выполняется с **`MIR_TUNNEL_REFRESH_QUIET=1`** — без лишних уведомлений в шторке, но логи и прогресс остаются.
 
