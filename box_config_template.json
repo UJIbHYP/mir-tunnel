@@ -31,6 +31,21 @@
       "enabled": true
     }
   },
+    "services": [
+{
+  "type": "api",
+  "listen": "127.0.0.1",
+  "listen_port": 9091,
+
+
+  "secret": "ngnsasdasasuuuq_postfer",
+  "access_control_allow_origin": [
+    
+
+  ],
+  "access_control_allow_private_network": true,
+}
+  ],
   "inbounds": [
     {
       "address": ["172.19.0.1/28"],
