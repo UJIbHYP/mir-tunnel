@@ -198,24 +198,25 @@ notify_user() {
   [ "${NOTIFY_ENABLE:-1}" != 1 ] && return
   command -v cmd >/dev/null 2>&1 || return
   # Use cached notification command
+  _nu_esc=$(printf '%s' "$nu_msg" | sed 's/[\/&]/\\&/g')
   case "$_MIR_NOTIFY_CMD" in
     su2000)
-      su 2000 -c "cmd notification post -S messaging --conversation \"WL Breaker\" --message \"$_line\" -t \"WL Breaker\" mir_tunnel \"$_esc\"" && return 0
+      su 2000 -c "cmd notification post -S messaging --conversation \"WL Breaker\" --message \"$_nu_esc\" -t \"WL Breaker\" mir_tunnel \"$_nu_esc\"" && return 0
       ;;
     sushell)
-      su shell -c "cmd notification post -S messaging --conversation \"WL Breaker\" --message \"$_line\" -t \"WL Breaker\" mir_tunnel \"$_esc\"" && return 0
+      su shell -c "cmd notification post -S messaging --conversation \"WL Breaker\" --message \"$_nu_esc\" -t \"WL Breaker\" mir_tunnel \"$_nu_esc\"" && return 0
       ;;
     direct)
-      cmd notification post -S messaging --conversation "WL Breaker" --message "$_line" -t "WL Breaker" mir_tunnel "$nu_msg" && return 0
+      cmd notification post -S messaging --conversation "WL Breaker" --message "$nu_msg" -t "WL Breaker" mir_tunnel "$nu_msg" && return 0
       ;;
   esac
   # Fallback bigtext
   case "$_MIR_NOTIFY_CMD" in
     su2000)
-      su 2000 -c "cmd notification post -S bigtext -t \"WL Breaker · $_ts\" --bigText \"$_esc\" mir_tunnel \"$_esc\"" && return 0
+      su 2000 -c "cmd notification post -S bigtext -t \"WL Breaker · $_ts\" --bigText \"$_nu_esc\" mir_tunnel \"$_nu_esc\"" && return 0
       ;;
     sushell)
-      su shell -c "cmd notification post -S bigtext -t \"WL Breaker · $_ts\" --bigText \"$_esc\" mir_tunnel \"$_esc\"" && return 0
+      su shell -c "cmd notification post -S bigtext -t \"WL Breaker · $_ts\" --bigText \"$_nu_esc\" mir_tunnel \"$_nu_esc\"" && return 0
       ;;
     direct)
       cmd notification post -S bigtext -t "WL Breaker · $_ts" --bigText "$nu_msg" mir_tunnel "$nu_msg" && return 0
@@ -238,12 +239,12 @@ grace_stop() {
   if kill -0 "$pid" 2>/dev/null; then
     log_lib "Останавливаю $name: SIGTERM pid=$pid (pid-файл $pf)…"
     kill -TERM "$pid" 2>/dev/null
-  # Exponential backoff instead of fixed 1‑second sleeps
-  _delays="1 1 1 2 2 2 2 2 2 2"
-  for _d in $_delays; do
-    kill -0 "$pid" 2>/dev/null || break
-    sleep "$_d"
-  done
+    # Exponential backoff instead of fixed 1-second sleeps
+    _delays="1 1 1 2 2 2 2 2 2 2"
+    for _d in $_delays; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep "$_d"
+    done
     if kill -0 "$pid" 2>/dev/null; then
       log_lib "Остановка $name: pid=$pid не завершился за 15s — отправляю SIGKILL"
       kill -KILL "$pid" 2>/dev/null
@@ -512,10 +513,9 @@ mir_tunnel_cycle_stop_workers_light() {
 }
 
 # Действие: sing-box модуля стоп; HTTP :8080 (/sub) и parser.pid демона — не трогаем.
+# Идентичен _light (pack.sh проверяет наличие этой функции).
 mir_tunnel_cycle_stop_workers_for_action() {
-  mir_tunnel_parser_stop_orphans
-  grace_stop "$singbox_pid" "sing-box"
-  sleep 1
+  mir_tunnel_cycle_stop_workers_light
 }
 
 # Полный сброс — Действие: sing-box и парсер остановить (VK-tunnel отключён).

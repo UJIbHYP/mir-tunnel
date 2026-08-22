@@ -441,13 +441,7 @@ func probeLocalSubscriptionEarly(ctx context.Context, moduleDir string, client *
 			if v.IP == "" {
 				continue
 			}
-			passed := false
-			if len(cfg.TargetSubnets) > 0 && ipInSubnets(v.IP, cfg.TargetSubnets) {
-				passed = true
-			}
-			if !passed && cidrWL != nil && cidrWL.containsIPString(v.IP) {
-				passed = true
-			}
+			passed := passedSubnetFilter(v, cfg.TargetSubnets, cidrWL)
 			if !passed {
 				continue
 			}
@@ -459,14 +453,7 @@ func probeLocalSubscriptionEarly(ctx context.Context, moduleDir string, client *
 		seenK[k] = struct{}{}
 		toTest = append(toTest, v)
 	}
-	testExtra := time.Duration(0)
-	if strings.TrimSpace(cfg.SpeedTestURL) != "" {
-		sec := cfg.SpeedTestMaxSec
-		if sec <= 0 {
-			sec = 90
-		}
-		testExtra = time.Duration(sec * float64(time.Second))
-	}
+	testExtra := speedTestExtraTimeout(cfg)
 	workers := cfg.MaxWorkers
 	if workers > len(toTest) {
 		workers = len(toTest)
@@ -528,6 +515,29 @@ func probeHumanLabel(cfg *fileConfig) string {
 		return "sing-box"
 	}
 	return "Xray"
+}
+
+// speedTestExtraTimeout: дополнительный timeout для speed test (0 если speed_test_url пуст).
+func speedTestExtraTimeout(cfg *fileConfig) time.Duration {
+	if strings.TrimSpace(cfg.SpeedTestURL) == "" {
+		return 0
+	}
+	sec := cfg.SpeedTestMaxSec
+	if sec <= 0 {
+		sec = 90
+	}
+	return time.Duration(sec * float64(time.Second))
+}
+
+// passedSubnetFilter: true если vless прошёл фильтр подсетей (target_subnets / cidr_whitelist).
+func passedSubnetFilter(v *Vless, targetSubnets []string, cidrWL *cidrWhitelist) bool {
+	if len(targetSubnets) > 0 && ipInSubnets(v.IP, targetSubnets) {
+		return true
+	}
+	if cidrWL != nil && cidrWL.containsIPString(v.IP) {
+		return true
+	}
+	return false
 }
 
 func refresh(ctx context.Context, moduleDir string, base *fileConfig, proxyURL, xrayPath, singboxBin string, st *appState, mode, probeQuery string) {
@@ -680,14 +690,7 @@ func refresh(ctx context.Context, moduleDir string, base *fileConfig, proxyURL, 
 				skippedNoDNS++
 				continue
 			}
-			passed := false
-			if len(cfg.TargetSubnets) > 0 && ipInSubnets(v.IP, cfg.TargetSubnets) {
-				passed = true
-			}
-			if !passed && cidrWL != nil && cidrWL.containsIPString(v.IP) {
-				passed = true
-			}
-			if !passed {
+			if !passedSubnetFilter(v, cfg.TargetSubnets, cidrWL) {
 				skippedSubnet++
 				continue
 			}
@@ -774,14 +777,7 @@ func refresh(ctx context.Context, moduleDir string, base *fileConfig, proxyURL, 
 				return
 			default:
 			}
-			testExtra := time.Duration(0)
-			if strings.TrimSpace(cfg.SpeedTestURL) != "" {
-				sec := cfg.SpeedTestMaxSec
-				if sec <= 0 {
-					sec = 90
-				}
-				testExtra = time.Duration(sec * float64(time.Second))
-			}
+			testExtra := speedTestExtraTimeout(&cfg)
 			k := dedupeKey(v)
 			var res probeResult
 			if v.FromLocal {

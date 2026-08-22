@@ -1,6 +1,8 @@
 #!/system/bin/sh
 # После загрузки: proxy_parser_raw (LISTEN на PARSER_LISTEN), затем vk-tunnel — только когда парсер слушает порт.
 export MODULE_PATH="${MODDIR:-/data/adb/modules/mir-tunnel}"
+# shellcheck source=/dev/null
+. "$MODULE_PATH/mir_tunnel_lib.sh"
 
 
 if [ "${MIR_TUNNEL_SKIP_BOOT:-0}" != 1 ]; then
