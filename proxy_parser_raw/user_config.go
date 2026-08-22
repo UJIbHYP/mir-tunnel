@@ -408,6 +408,7 @@ func exportShellConfig(moduleDir string) {
 	fmt.Printf("MIR_TUNNEL_TOP_OUT=%d\n", cfg.TopOut)
 	fmt.Println("export MIR_TUNNEL_TOP_OUT")
 	fmt.Printf("MIR_TUNNEL_SUBSCRIPTION_USE_TEXTPROXY=%d\n", bool01(cfg.SubscriptionUseTextproxy))
+	fmt.Println("export MIR_TUNNEL_SUBSCRIPTION_USE_TEXTPROXY")
 	if s := strings.TrimSpace(cfg.LocalSubscriptionURL); s != "" {
 		fmt.Printf("MIR_TUNNEL_LOCAL_SUBSCRIPTION_URL=%s\n", shellQuote(s))
 		fmt.Println("export MIR_TUNNEL_LOCAL_SUBSCRIPTION_URL")

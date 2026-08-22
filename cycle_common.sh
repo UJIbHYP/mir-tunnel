@@ -44,16 +44,24 @@ mir_tunnel_cycle_refresh_core() {
 
   # Нет UP proxy0/tun0: подписки через Yandex turbopages (обход блокировок, subscription_use_textproxy=true),
   # probe — напрямую через физический интерфейс (SOCKS/VK-цепочка не нужна).
-  if [ "${MIR_TUNNEL_SUBSCRIPTION_USE_TEXTPROXY:-0}" = 1 ]; then
-    log_lib "cycle: нет UP proxy0/tun0 — подписки через Yandex turbopages (bind iface), без SOCKS/VK"
-    mir_tunnel_set_state "refresh via turbopages"
-    notify_user "Подписки через Yandex turbopages…"
+  # Если turbopages выключен, но vk-tunnel недоступен — SOCKS-цепочка всё равно не оживёт
+  # (VK-tunnel удалён/отключён в коде): идём сразу в clearnet (bind iface, turbopages/textproxy) без sing-box/SOCKS.
+  if [ "${MIR_TUNNEL_SUBSCRIPTION_USE_TEXTPROXY:-0}" = 1 ] || ! mir_tunnel_vk_tunnel_available; then
+    if [ "${MIR_TUNNEL_SUBSCRIPTION_USE_TEXTPROXY:-0}" = 1 ]; then
+      log_lib "cycle: нет UP proxy0/tun0 — подписки через Yandex turbopages (bind iface), без SOCKS/VK"
+      mir_tunnel_set_state "refresh via turbopages"
+      notify_user "Подписки через Yandex turbopages…"
+    else
+      log_lib "cycle: нет UP proxy0/tun0 и vk-tunnel недоступен — подписки напрямую (bind iface, turbopages/textproxy), без SOCKS-цепочки"
+      mir_tunnel_set_state "refresh via clearnet"
+      notify_user "Подписки напрямую (mobile iface), без VK/SOCKS…"
+    fi
     do_refresh || return 1
     return 0
   fi
 
-  # Fallback без turbopages: запускаем sing-box напрямую (SOCKS), подписки через SOCKS/VK или bind-iface.
-  log_lib "cycle: нет UP proxy0/tun0 — sing-box + SOCKS перед refresh (VK-tunnel отключён)"
+  # Fallback: vk-tunnel доступен и turbopages выключен — sing-box + SOCKS-цепочка (VK) перед refresh.
+  log_lib "cycle: нет UP proxy0/tun0 — sing-box + SOCKS перед refresh (vk-tunnel доступен)"
   mir_tunnel_set_state "refresh via sing-box"
   grace_stop "$singbox_pid" "sing-box"
   sleep 1
