@@ -72,5 +72,6 @@
     "213.219.0.0/16"
   ],
   "cidr_whitelist": "cidrwhitelist.txt",
+  "subscription_use_textproxy": true,
   "subscription_urls": []
 }

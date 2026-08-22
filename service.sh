@@ -1,6 +1,8 @@
 #!/system/bin/sh
 # После загрузки: proxy_parser_raw (LISTEN на PARSER_LISTEN), затем vk-tunnel — только когда парсер слушает порт.
 export MODULE_PATH="${MODDIR:-/data/adb/modules/mir-tunnel}"
+# shellcheck source=/dev/null
+. "$MODULE_PATH/mir_tunnel_lib.sh"
 
 
 if [ "${MIR_TUNNEL_SKIP_BOOT:-0}" != 1 ]; then
@@ -39,19 +41,20 @@ else
   _parser_ok=0
 fi
 
-if [ "${BOOT_START_VK:-1}" = 1 ]; then
-  if [ "${_parser_ok:-0}" = 1 ]; then
-    if ensure_vk; then
-      log_lib "boot: vk-tunnel ensured"
-    else
-      log_lib "boot: vk-tunnel ensure failed (см. vktunnel.log; позже — Действие / фон)"
-    fi
-  else
-    log_lib "boot: ensure_vk пропущен — парсер не слушает порт"
-  fi
-else
-  log_lib "boot: BOOT_START_VK=0 — vk-tunnel не поднимаем"
-fi
+# [VK-TUNNEL DISABLED — подписки через yandex-proxy / прямые интерфейсы]
+# if [ "${BOOT_START_VK:-1}" = 1 ]; then
+#   if [ "${_parser_ok:-0}" = 1 ]; then
+#     if ensure_vk; then
+#       log_lib "boot: vk-tunnel ensured"
+#     else
+#       log_lib "boot: vk-tunnel ensure failed (см. vktunnel.log; позже — Действие / фон)"
+#     fi
+#   else
+#     log_lib "boot: ensure_vk пропущен — парсер не слушает порт"
+#   fi
+# else
+#   log_lib "boot: BOOT_START_VK=0 — vk-tunnel не поднимаем"
+# fi
 
 _refint=${REFRESH_INTERVAL_SEC:-0}
 if [ "$_refint" -gt 0 ] 2>/dev/null; then

@@ -22,6 +22,12 @@ vktunnel_pid=$MODULE_PATH/vktunnel.pid
 # Сначала бинарники из каталога модуля — иначе на прошивке часто другой /system/bin/client.
 vktunnel_binary=$MODULE_PATH/system/bin/client
 [ ! -x "$vktunnel_binary" ] && vktunnel_binary=/system/bin/client
+
+# VK-tunnel в этой сборке отключён ([VK-TUNNEL DISABLED] в коде: start_vk/ensure_vk закомментированы).
+# Бинарник system/bin/client при этом может лежать на месте (упакован в модуль), но цепочка SOCKS→VK
+# физически не работает — единственный признак «VK недоступен» это константа ниже (пользователь её не задаёт).
+# При повторном включении VK (раскомментировать start_vk в mir_tunnel_lib.sh) — выставить 0.
+MIR_TUNNEL_MODE_SUB_VK_DISABLED="${MIR_TUNNEL_MODE_SUB_VK_DISABLED:-1}"
 singbox_binary=$MODULE_PATH/system/bin/sing-box
 [ ! -x "$singbox_binary" ] && singbox_binary=/system/bin/sing-box
 config_json=$MODULE_PATH/config.json
@@ -192,24 +198,25 @@ notify_user() {
   [ "${NOTIFY_ENABLE:-1}" != 1 ] && return
   command -v cmd >/dev/null 2>&1 || return
   # Use cached notification command
+  _nu_esc=$(printf '%s' "$nu_msg" | sed 's/[\/&]/\\&/g')
   case "$_MIR_NOTIFY_CMD" in
     su2000)
-      su 2000 -c "cmd notification post -S messaging --conversation \"WL Breaker\" --message \"$_line\" -t \"WL Breaker\" mir_tunnel \"$_esc\"" && return 0
+      su 2000 -c "cmd notification post -S messaging --conversation \"WL Breaker\" --message \"$_nu_esc\" -t \"WL Breaker\" mir_tunnel \"$_nu_esc\"" && return 0
       ;;
     sushell)
-      su shell -c "cmd notification post -S messaging --conversation \"WL Breaker\" --message \"$_line\" -t \"WL Breaker\" mir_tunnel \"$_esc\"" && return 0
+      su shell -c "cmd notification post -S messaging --conversation \"WL Breaker\" --message \"$_nu_esc\" -t \"WL Breaker\" mir_tunnel \"$_nu_esc\"" && return 0
       ;;
     direct)
-      cmd notification post -S messaging --conversation "WL Breaker" --message "$_line" -t "WL Breaker" mir_tunnel "$nu_msg" && return 0
+      cmd notification post -S messaging --conversation "WL Breaker" --message "$nu_msg" -t "WL Breaker" mir_tunnel "$nu_msg" && return 0
       ;;
   esac
   # Fallback bigtext
   case "$_MIR_NOTIFY_CMD" in
     su2000)
-      su 2000 -c "cmd notification post -S bigtext -t \"WL Breaker · $_ts\" --bigText \"$_esc\" mir_tunnel \"$_esc\"" && return 0
+      su 2000 -c "cmd notification post -S bigtext -t \"WL Breaker · $_ts\" --bigText \"$_nu_esc\" mir_tunnel \"$_nu_esc\"" && return 0
       ;;
     sushell)
-      su shell -c "cmd notification post -S bigtext -t \"WL Breaker · $_ts\" --bigText \"$_esc\" mir_tunnel \"$_esc\"" && return 0
+      su shell -c "cmd notification post -S bigtext -t \"WL Breaker · $_ts\" --bigText \"$_nu_esc\" mir_tunnel \"$_nu_esc\"" && return 0
       ;;
     direct)
       cmd notification post -S bigtext -t "WL Breaker · $_ts" --bigText "$nu_msg" mir_tunnel "$nu_msg" && return 0
@@ -232,12 +239,12 @@ grace_stop() {
   if kill -0 "$pid" 2>/dev/null; then
     log_lib "Останавливаю $name: SIGTERM pid=$pid (pid-файл $pf)…"
     kill -TERM "$pid" 2>/dev/null
-  # Exponential backoff instead of fixed 1‑second sleeps
-  _delays="1 1 1 2 2 2 2 2 2 2"
-  for _d in $_delays; do
-    kill -0 "$pid" 2>/dev/null || break
-    sleep "$_d"
-  done
+    # Exponential backoff instead of fixed 1-second sleeps
+    _delays="1 1 1 2 2 2 2 2 2 2"
+    for _d in $_delays; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep "$_d"
+    done
     if kill -0 "$pid" 2>/dev/null; then
       log_lib "Остановка $name: pid=$pid не завершился за 15s — отправляю SIGKILL"
       kill -KILL "$pid" 2>/dev/null
@@ -249,10 +256,11 @@ grace_stop() {
   log_lib "Остановка $name: завершено, pid-файл удалён"
 }
 
-mir_tunnel_vk_stop() {
-  grace_stop "$vktunnel_pid" "vk-tunnel"
-  rm -f "$vktunnel_pid"
-}
+# [VK-TUNNEL DISABLED]
+# mir_tunnel_vk_stop() {
+#   grace_stop "$vktunnel_pid" "vk-tunnel"
+#   rm -f "$vktunnel_pid"
+# }
 
 cycle_pid_file=$MODULE_PATH/cycle.pid
 action_bg_pid_file=$MODULE_PATH/.action_bg.pid
@@ -505,16 +513,14 @@ mir_tunnel_cycle_stop_workers_light() {
 }
 
 # Действие: sing-box модуля стоп; HTTP :8080 (/sub) и parser.pid демона — не трогаем.
+# Идентичен _light (pack.sh проверяет наличие этой функции).
 mir_tunnel_cycle_stop_workers_for_action() {
-  mir_tunnel_parser_stop_orphans
-  grace_stop "$singbox_pid" "sing-box"
-  sleep 1
+  mir_tunnel_cycle_stop_workers_light
 }
 
-# Полный сброс — Действие: VK закрыть, sing-box и парсер остановить.
+# Полный сброс — Действие: sing-box и парсер остановить (VK-tunnel отключён).
 mir_tunnel_cycle_stop_workers() {
   mir_tunnel_parser_stop_all
-  mir_tunnel_vk_stop
   grace_stop "$singbox_pid" "sing-box"
   sleep 1
 }
@@ -584,59 +590,59 @@ _wait_vk_listen() {
   return 1
 }
 
-start_vk() {
-  if [ ! -x "$vktunnel_binary" ]; then
-    log_lib "VK tunnel: нет client (vk-turn-proxy): $vktunnel_binary"
-    notify_user "Ошибка: нет client (vk-tunnel) в модуле system/bin/"
-    return 1
-  fi
-  _retry_max=${VK_START_RETRY_MAX:-3}
-  case "$_retry_max" in ''|*[!0-9]*) _retry_max=3 ;; esac
-  if [ "$_retry_max" -gt 10 ] 2>/dev/null; then
-    log_lib "VK tunnel: VK_START_RETRY_MAX=$_retry_max слишком велик — ограничиваю 10"
-    _retry_max=10
-  fi
-  _pause=${VK_START_RETRY_SLEEP_SEC:-5}
-  case "$_pause" in ''|*[!0-9]*) _pause=5 ;; esac
-  _vkn=${#VK_LINK}
-  _attempt=0
-  while [ "$_attempt" -lt "$_retry_max" ]; do
-    _attempt=$((_attempt + 1))
-    if [ "$_attempt" -gt 1 ]; then
-      log_lib "VK tunnel: повтор старта $_attempt/$_retry_max (пауза ${_pause}s перед новым client)"
-      notify_user "VK tunnel: повтор запуска $_attempt/$_retry_max…"
-      mir_tunnel_vk_stop
-      sleep "$_pause"
-    fi
-    # Эквивалентно: client -listen "$LISTEN" -peer "$PEER" -vk-link "…" -vless -n "$VLESS_THREADS"
-    log_lib "VK tunnel: старт (попытка $_attempt/$_retry_max) $vktunnel_binary peer=$PEER listen=$LISTEN threads=$VLESS_THREADS log=$vktunnel_log (vk-link ${_vkn} симв.)"
-    mir_tunnel_set_state "vk starting"
-    "$vktunnel_binary" \
-      -peer "$PEER" \
-      -vk-link "$VK_LINK" \
-      -listen "$LISTEN" -vless -n "$VLESS_THREADS" \
-      >>"$vktunnel_log" 2>&1 &
-    echo $! >"$vktunnel_pid"
-    log_lib "VK tunnel: pid $(cat "$vktunnel_pid")"
-    if _wait_vk_listen; then
-      _vkc=${VK_TUNNEL_CAPTCHA_WAIT_SEC:-15}
-      case "$_vkc" in ''|*[!0-9]*) _vkc=15 ;; esac
-      if [ "$_vkc" -gt 0 ] 2>/dev/null; then
-        log_lib "VK tunnel: пауза ${_vkc}s после LISTEN (капча / вход в сессию)"
-        notify_user "VK tunnel: подождите ${_vkc} с (капча в браузере)…"
-        sleep "$_vkc"
-      fi
-      log_lib "VK tunnel: старт OK (попытка $_attempt/$_retry_max)"
-      mir_tunnel_set_state "vk ready"
-      return 0
-    fi
-    log_lib "VK tunnel: попытка $_attempt/$_retry_max не удалась (процесс завершился или нет LISTEN $LISTEN за ${VK_LISTEN_WAIT_SEC:-35}s), см. $vktunnel_log"
-    mir_tunnel_vk_stop
-  done
-  log_lib "ERROR: vk-tunnel не поднялся за $_retry_max попыток (LISTEN/капча/сессия)"
-  notify_user "Ошибка: vk-tunnel не запустился ($_retry_max попыток), см. vktunnel.log"
-  return 1
-}
+# [VK-TUNNEL DISABLED]
+# start_vk() {
+#   if [ ! -x "$vktunnel_binary" ]; then
+#     log_lib "VK tunnel: нет client (vk-turn-proxy): $vktunnel_binary"
+#     notify_user "Ошибка: нет client (vk-tunnel) в модуле system/bin/"
+#     return 1
+#   fi
+#   _retry_max=${VK_START_RETRY_MAX:-3}
+#   case "$_retry_max" in ''|*[!0-9]*) _retry_max=3 ;; esac
+#   if [ "$_retry_max" -gt 10 ] 2>/dev/null; then
+#     log_lib "VK tunnel: VK_START_RETRY_MAX=$_retry_max слишком велик — ограничиваю 10"
+#     _retry_max=10
+#   fi
+#   _pause=${VK_START_RETRY_SLEEP_SEC:-5}
+#   case "$_pause" in ''|*[!0-9]*) _pause=5 ;; esac
+#   _vkn=${#VK_LINK}
+#   _attempt=0
+#   while [ "$_attempt" -lt "$_retry_max" ]; do
+#     _attempt=$((_attempt + 1))
+#     if [ "$_attempt" -gt 1 ]; then
+#       log_lib "VK tunnel: повтор старта $_attempt/$_retry_max (пауза ${_pause}s перед новым client)"
+#       notify_user "VK tunnel: повтор запуска $_attempt/$_retry_max…"
+#       mir_tunnel_vk_stop
+#       sleep "$_pause"
+#     fi
+#     log_lib "VK tunnel: старт (попытка $_attempt/$_retry_max) $vktunnel_binary peer=$PEER listen=$LISTEN threads=$VLESS_THREADS log=$vktunnel_log (vk-link ${_vkn} симв.)"
+#     mir_tunnel_set_state "vk starting"
+#     "$vktunnel_binary" \
+#       -peer "$PEER" \
+#       -vk-link "$VK_LINK" \
+#       -listen "$LISTEN" -vless -n "$VLESS_THREADS" \
+#       >>"$vktunnel_log" 2>&1 &
+#     echo $! >"$vktunnel_pid"
+#     log_lib "VK tunnel: pid $(cat "$vktunnel_pid")"
+#     if _wait_vk_listen; then
+#       _vkc=${VK_TUNNEL_CAPTCHA_WAIT_SEC:-15}
+#       case "$_vkc" in ''|*[!0-9]*) _vkc=15 ;; esac
+#       if [ "$_vkc" -gt 0 ] 2>/dev/null; then
+#         log_lib "VK tunnel: пауза ${_vkc}s после LISTEN (капча / вход в сессию)"
+#         notify_user "VK tunnel: подождите ${_vkc} с (капча в браузере)…"
+#         sleep "$_vkc"
+#       fi
+#       log_lib "VK tunnel: старт OK (попытка $_attempt/$_retry_max)"
+#       mir_tunnel_set_state "vk ready"
+#       return 0
+#     fi
+#     log_lib "VK tunnel: попытка $_attempt/$_retry_max не удалась (процесс завершился или нет LISTEN $LISTEN за ${VK_LISTEN_WAIT_SEC:-35}s), см. $vktunnel_log"
+#     mir_tunnel_vk_stop
+#   done
+#   log_lib "ERROR: vk-tunnel не поднялся за $_retry_max попыток (LISTEN/капча/сессия)"
+#   notify_user "Ошибка: vk-tunnel не запустился ($_retry_max попыток), см. vktunnel.log"
+#   return 1
+# }
 
 start_sing() {
   if [ ! -x "$singbox_binary" ]; then
@@ -663,29 +669,29 @@ start_sing() {
   notify_user "Этап: sing-box запущен"
 }
 
-# Запустить только если нет живого pid или порт LISTEN не открыт (раньше только pid → ложный «всё ок»).
-ensure_vk() {
-  _vh="${LISTEN%:*}"
-  _vp="${LISTEN##*:}"
-  log_lib "VK tunnel: ensure pid-файл=$vktunnel_pid LISTEN=$LISTEN"
-  if [ -f "$vktunnel_pid" ]; then
-    pid=$(cat "$vktunnel_pid" 2>/dev/null)
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-      if _socks_tcp_open "$_vh" "$_vp"; then
-        log_lib "VK tunnel: уже работает pid=$pid, LISTEN доступен"
-        return 0
-      fi
-      log_lib "VK tunnel: pid=$pid жив, но порт $LISTEN не слушает — перезапуск"
-      notify_user "VK tunnel: процесс есть, порта нет — перезапуск…"
-      mir_tunnel_vk_stop
-      sleep 1
-    else
-      log_lib "VK tunnel: pid=$pid не жив — новый старт"
-      rm -f "$vktunnel_pid"
-    fi
-  fi
-  start_vk
-}
+# [VK-TUNNEL DISABLED]
+# ensure_vk() {
+#   _vh="${LISTEN%:*}"
+#   _vp="${LISTEN##*:}"
+#   log_lib "VK tunnel: ensure pid-файл=$vktunnel_pid LISTEN=$LISTEN"
+#   if [ -f "$vktunnel_pid" ]; then
+#     pid=$(cat "$vktunnel_pid" 2>/dev/null)
+#     if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+#       if _socks_tcp_open "$_vh" "$_vp"; then
+#         log_lib "VK tunnel: уже работает pid=$pid, LISTEN доступен"
+#         return 0
+#       fi
+#       log_lib "VK tunnel: pid=$pid жив, но порт $LISTEN не слушает — перезапуск"
+#       notify_user "VK tunnel: процесс есть, порта нет — перезапуск…"
+#       mir_tunnel_vk_stop
+#       sleep 1
+#     else
+#       log_lib "VK tunnel: pid=$pid не жив — новый старт"
+#       rm -f "$vktunnel_pid"
+#     fi
+#   fi
+#   start_vk
+# }
 
 ensure_sing() {
   log_lib "sing-box: ensure pid-файл=$singbox_pid"
@@ -699,6 +705,22 @@ ensure_sing() {
     rm -f "$singbox_pid"
   fi
   start_sing
+}
+
+# true если vk-tunnel доступен для SOCKS-цепочки: не отключён явно и есть бинарник модуля system/bin/client.
+# VK-tunnel в коде отключён ([VK-TUNNEL DISABLED]) — по умолчанию false, и цикл при отсутствии VPN
+# идёт сразу в clearnet (turbopages/textproxy на физическом iface) вместо нерабочей SOCKS-цепочки.
+mir_tunnel_vk_tunnel_available() {
+  if [ "${MIR_TUNNEL_MODE_SUB_VK_DISABLED:-1}" != 0 ]; then
+    log_lib "vk-tunnel: отключён в этой сборке (MIR_TUNNEL_MODE_SUB_VK_DISABLED=1) — SOCKS/VK-цепочка не используется"
+    return 1
+  fi
+  # Бинарник vk-tunnel — только модульный system/bin/client (на прошивке /system/bin/client — другой бинарник).
+  if [ ! -x "$vktunnel_binary" ]; then
+    log_lib "vk-tunnel: нет бинарника $vktunnel_binary — SOCKS/VK-цепочка недоступна"
+    return 1
+  fi
+  return 0
 }
 
 # true если в /proc/net/{tcp,tcp6} есть сокет TCP_LISTEN (st=0A) с локальным портом pdec (десятичный).
@@ -998,7 +1020,56 @@ EOF
 }
 
 # Записать выбранный iface в .outbound_iface (для Go) и залогировать.
+# Создать /etc/resolv.conf с DNS оператора, если отсутствует.
+# Go-резолвер (pure Go, без CGO) требует /etc/resolv.conf для DNS;
+# на Android его нет — DNS через netd, но Go не умеет с ним работать.
+mir_tunnel_ensure_resolv_conf() {
+  [ -f /etc/resolv.conf ] && grep -q '^nameserver' /etc/resolv.conf 2>/dev/null && return 0
+  # Извлечь DNS из dumpsys connectivity (DnsAddresses: [ /10.x.x.x, /10.y.y.y ])
+  _dns_list=""
+  if command -v dumpsys >/dev/null 2>&1; then
+    _dns_list=$(dumpsys connectivity 2>/dev/null | grep -oE 'DnsAddresses: \[ [^]]+\]' | head -1 | sed 's/.*\[ //;s/ \].*//;s/,/ /g;s|/||g')
+  fi
+  if [ -z "$_dns_list" ] && command -v getprop >/dev/null 2>&1; then
+    # fallback: system properties (старые Android)
+    for _p in net.dns1 net.dns2; do
+      _v=$(getprop "$_p" 2>/dev/null)
+      [ -n "$_v" ] && _dns_list="$_dns_list $_v"
+    done
+    _dns_list=$(echo "$_dns_list" | sed 's/^[ ]*//')
+  fi
+  if [ -z "$_dns_list" ]; then
+    log_lib "resolv.conf: не удалось найти DNS оператора (dumpsys/getprop) — пропуск"
+    return 1
+  fi
+  # Записать .carrier_dns для Go-бинарника (readCarrierDNS в fetch.go)
+  {
+    echo "# Auto-generated by mir-tunnel (DNS from carrier)"
+    for _ns in $_dns_list; do
+      echo "$_ns"
+    done
+  } >"$MODULE_PATH/.carrier_dns"
+  log_lib "resolv.conf: DNS оператора: $_dns_list → .carrier_dns"
+  # Попытка создать /etc/resolv.conf ( может не работать на read-only /system)
+  _tmp=/data/local/tmp/resolv.conf
+  {
+    echo "# Auto-generated by mir-tunnel (DNS from carrier)"
+    for _ns in $_dns_list; do
+      echo "nameserver $_ns"
+    done
+  } >"$_tmp"
+  cp "$_tmp" /etc/resolv.conf 2>/dev/null && rm -f "$_tmp"
+  if [ -f /etc/resolv.conf ] && grep -q '^nameserver' /etc/resolv.conf 2>/dev/null; then
+    log_lib "resolv.conf: создан /etc/resolv.conf + .carrier_dns: $_dns_list"
+    return 0
+  fi
+  rm -f "$_tmp" 2>/dev/null
+  log_lib "resolv.conf: /etc/resolv.conf rdonly — используется только .carrier_dns ($_dns_list)"
+  return 0
+}
+
 mir_tunnel_sync_outbound_iface() {
+  mir_tunnel_ensure_resolv_conf
   _f=$(mir_tunnel_outbound_iface_file)
   if [ -n "${CURL_BIND_INTERFACE:-}" ]; then
     printf '%s\n' "$CURL_BIND_INTERFACE" >"$_f"
@@ -1307,13 +1378,14 @@ wait_socks_port() {
     _try=$((_restart_done + 1))
     notify_user "Перезапуск vk-tunnel: нет интернета через SOCKS (восстановление $_try/$_vkmax)…"
     log_lib "SOCKS: перезапуск vk-tunnel (и при SOCKS_FAIL_RESTART_SING=$_rsing — sing-box), восстановление $_try/$_vkmax"
-    mir_tunnel_vk_stop
-    sleep 2
-    if ! start_vk; then
-      log_lib "ERROR: start_vk после сбоя пробы не удался"
-      notify_user "Ошибка: не удалось поднять vk-tunnel после перезапуска"
-      return 1
-    fi
+    # [VK-TUNNEL DISABLED] mir_tunnel_vk_stop + start_vk отключены; только sing-box restart при _rsing=1.
+    # mir_tunnel_vk_stop
+    # sleep 2
+    # if ! start_vk; then
+    #   log_lib "ERROR: start_vk после сбоя пробы не удался"
+    #   notify_user "Ошибка: не удалось поднять vk-tunnel после перезапуска"
+    #   return 1
+    # fi
     if [ "$_rsing" = 1 ]; then
       grace_stop "$singbox_pid" "sing-box"
       sleep 1

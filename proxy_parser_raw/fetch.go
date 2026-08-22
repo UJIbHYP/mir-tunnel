@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/proxy"
@@ -34,19 +35,55 @@ func readBindIfaceForFetch(moduleDir string) string {
 
 // rewriteLoopbackDNSServer: Android /etc/resolv.conf часто указывает на stub ([::1]:53), который
 // в контексте Magisk/до netd не слушает — lookup падает с "connection refused". Для запросов
-// к публичным хостам безопасно слать DNS на 8.8.8.8 с тем же bind, что и TCP.
+// к публичным хостам безопасно слать DNS на DNS оператора (или 8.8.8.8) с тем же bind, что и TCP.
+// DNS оператора читается из $MODULE/.carrier_dns (создаётся shell-скриптом из dumpsys connectivity).
+var carrierDNS string // кэш, читается один раз
+var carrierDNSOnce sync.Once
+
+func readCarrierDNS() string {
+	carrierDNSOnce.Do(func() {
+		moduleDir := os.Getenv("MIR_TUNNEL_MODULE_DIR")
+		if moduleDir == "" {
+			return
+		}
+		data, err := os.ReadFile(filepath.Join(moduleDir, ".carrier_dns"))
+		if err != nil {
+			return
+		}
+		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			if ip := net.ParseIP(line); ip != nil && !ip.IsLoopback() {
+				carrierDNS = line
+				return
+			}
+		}
+	})
+	return carrierDNS
+}
+
 func rewriteLoopbackDNSServer(address string) string {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return address
 	}
+	isLoopback := false
 	if strings.EqualFold(host, "localhost") {
-		return net.JoinHostPort("8.8.8.8", port)
+		isLoopback = true
+	} else if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		isLoopback = true
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return net.JoinHostPort("8.8.8.8", port)
+	if !isLoopback {
+		return address
 	}
-	return address
+	// Приоритет: DNS оператора > 1.1.1.1 > 8.8.8.8
+	if dns := readCarrierDNS(); dns != "" {
+		return net.JoinHostPort(dns, port)
+	}
+	return net.JoinHostPort("1.1.1.1", port)
 }
 
 // directHTTPDialer: прямой TLS/HTTP с опциональным SO_BINDTODEVICE.

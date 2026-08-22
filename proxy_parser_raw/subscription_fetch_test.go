@@ -7,7 +7,7 @@ import (
 )
 
 func TestSubscriptionFetchLabel(t *testing.T) {
-	if got := subscriptionFetchLabel(nil); !strings.Contains(got, "SOCKS/VK") {
+	if got := subscriptionFetchLabel(nil); !strings.Contains(got, "turbopages") {
 		t.Fatalf("no tun: %q", got)
 	}
 	if got := subscriptionFetchLabel([]string{"proxy0"}); !strings.Contains(got, "proxy0") || !strings.Contains(got, "plain HTTP") {
