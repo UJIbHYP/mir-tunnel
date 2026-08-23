@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -110,6 +114,7 @@ func buildProbeSingboxRoot(v *Vless, socksPort int, bindIface, logLevel string) 
 	if err != nil {
 		return nil, err
 	}
+	sanitizeSingboxOutbound(nodeOut)
 	if s := strings.TrimSpace(bindIface); s != "" {
 		nodeOut["bind_interface"] = s
 	}
@@ -338,6 +343,28 @@ func probeUsesSingbox(cfg *fileConfig) bool {
 	return normalizeProbeEngine(cfg.ProbeEngine) == "singbox"
 }
 
+// applyBatchProbeFromEnv: batch probe enable/size/timeout из env.
+func applyBatchProbeFromEnv(cfg *fileConfig) {
+	if s := strings.TrimSpace(os.Getenv("MIR_TUNNEL_BATCH_PROBE_ENABLE")); s != "" {
+		switch strings.ToLower(s) {
+		case "1", "true", "yes", "on":
+			cfg.BatchProbeEnable = true
+		case "0", "false", "no", "off":
+			cfg.BatchProbeEnable = false
+		}
+	}
+	if s := strings.TrimSpace(os.Getenv("MIR_TUNNEL_BATCH_PROBE_SIZE")); s != "" {
+		if n, err := strconv.Atoi(s); err == nil && n > 0 {
+			cfg.BatchProbeSize = n
+		}
+	}
+	if s := strings.TrimSpace(os.Getenv("MIR_TUNNEL_BATCH_PROBE_TIMEOUT_MS")); s != "" {
+		if n, err := strconv.Atoi(s); err == nil && n > 0 {
+			cfg.BatchProbeTimeoutMS = n
+		}
+	}
+}
+
 func runProbeVless(ctx context.Context, cfg *fileConfig, xrayPath, singboxBin string, v *Vless, startup, testTO time.Duration, bindIface string) probeResult {
 	sc := strings.TrimSpace(v.Scheme)
 	if sc == "" {
@@ -365,4 +392,318 @@ func capProbeWorkersForEngine(cfg *fileConfig, workers int) int {
 		return 1
 	}
 	return workers
+}
+
+// ─── Batch probe: один sing-box + clash API delay ───────────────────────────
+
+const batchProbeSelectorTag = "BATCH"
+
+// buildBatchProbeSingboxRoot: конфиг sing-box с N outbound'ами в selector для batch-пробинга.
+// clash_api слушает на apiPort, SOCKS на socksPort.
+func buildBatchProbeSingboxRoot(proxies []*Vless, socksPort, apiPort int, bindIface, logLevel string) (map[string]any, error) {
+	if len(proxies) == 0 {
+		return nil, fmt.Errorf("batch probe: empty proxies")
+	}
+	if logLevel == "" {
+		logLevel = "error"
+	}
+
+	var tags []string
+	var outbounds []any
+	for i, v := range proxies {
+		tag := fmt.Sprintf("p%d", i+1)
+		out, err := proxyToSingboxOutbound(v, tag)
+		if err != nil {
+			log.Printf("batch probe: skip proxy %s:%s — %v", v.Host, v.Port, err)
+			continue
+		}
+		sanitizeSingboxOutbound(out)
+		if s := strings.TrimSpace(bindIface); s != "" {
+			out["bind_interface"] = s
+		}
+		// sing-box 1.14+: domain в server требует domain_resolver.
+		if sh, ok := out["server"].(string); ok && net.ParseIP(sh) == nil {
+			out["domain_resolver"] = "batch-dns"
+		}
+		tags = append(tags, tag)
+		outbounds = append(outbounds, out)
+	}
+
+	if len(tags) == 0 {
+		return nil, fmt.Errorf("batch probe: all proxies failed to build outbounds")
+	}
+
+	selectorTags := append(append([]string{}, tags...), "direct")
+	selector := map[string]any{
+		"type":      "selector",
+		"tag":       batchProbeSelectorTag,
+		"outbounds": selectorTags,
+		"default":   tags[0],
+	}
+
+	allOutbounds := append([]any{selector}, outbounds...)
+	allOutbounds = append(allOutbounds, map[string]any{"type": "direct", "tag": "direct"})
+
+	rt := map[string]any{
+		"final":                 batchProbeSelectorTag,
+		"auto_detect_interface": false,
+	}
+	if s := strings.TrimSpace(bindIface); s != "" {
+		rt["override_android_vpn"] = false
+	}
+
+	root := map[string]any{
+		"log": map[string]any{
+			"level":     logLevel,
+			"timestamp": false,
+		},
+		"inbounds": []any{
+			map[string]any{
+				"type":        "socks",
+				"tag":         "socks-in",
+				"listen":      "127.0.0.1",
+				"listen_port": socksPort,
+			},
+		},
+		"experimental": map[string]any{
+			"clash_api": map[string]any{
+				"external_controller": fmt.Sprintf("127.0.0.1:%d", apiPort),
+			},
+		},
+		"outbounds": allOutbounds,
+		"route":     rt,
+	}
+
+	// DNS нужен если есть domain в server outbound'ов.
+	hasDomain := false
+	for _, o := range outbounds {
+		if m, ok := o.(map[string]any); ok {
+			if sh, ok := m["server"].(string); ok && net.ParseIP(sh) == nil {
+				hasDomain = true
+				break
+			}
+		}
+	}
+	if hasDomain {
+		root["dns"] = map[string]any{
+			"servers": []any{
+				map[string]any{
+					"type":        "udp",
+					"tag":         "batch-dns",
+					"server":      probeDNSUDPHost(),
+					"server_port": 53,
+					"detour":      "direct",
+				},
+			},
+			"final": "batch-dns",
+		}
+		rt["default_domain_resolver"] = "batch-dns"
+	}
+
+	return root, nil
+}
+
+// probeBatchViaClashAPI: GET /group/BATCH/delay?url=...&timeout=... → map[tag]delay_ms.
+// 0 = нет ответа / таймаут / ошибка.
+func probeBatchViaClashAPI(ctx context.Context, apiHost string, apiPort int, probeURL string, timeoutMS int) (map[string]int, error) {
+	delayURL := fmt.Sprintf("http://%s:%d/group/%s/delay?url=%s&timeout=%d", apiHost, apiPort, batchProbeSelectorTag, url.QueryEscape(probeURL), timeoutMS)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, delayURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("batch delay build request: %w", err)
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("batch delay HTTP: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	if err != nil {
+		return nil, fmt.Errorf("batch delay read body: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("batch delay HTTP %d: %s", resp.StatusCode, string(body))
+	}
+
+	return parseClashDelayJSON(body), nil
+}
+
+// parseClashDelayJSON: {"tag1": 123, "tag2": 0, ...} → map[string]int.
+func parseClashDelayJSON(data []byte) map[string]int {
+	result := make(map[string]int)
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return result
+	}
+	for k, v := range m {
+		switch x := v.(type) {
+		case float64:
+			result[k] = int(x)
+		case json.Number:
+			n, _ := x.Int64()
+			result[k] = int(n)
+		}
+	}
+	return result
+}
+
+// testBatchViaSingbox: запускает ОДИН sing-box с N outbound'ами, пробует через clash API delay.
+// Возвращает []probeResult для каждого прокси в батче (порядок соответствует proxies).
+func testBatchViaSingbox(ctx context.Context, singboxBin string, proxies []*Vless, cfg *fileConfig, bindIface string) []probeResult {
+	results := make([]probeResult, len(proxies))
+	if len(proxies) == 0 {
+		return results
+	}
+	if strings.TrimSpace(singboxBin) == "" {
+		for i := range results {
+			results[i] = probeResult{Why: "sing-box binary path empty"}
+		}
+		return results
+	}
+
+	socksPort, err := reserveProbeSocksPort()
+	if err != nil {
+		for i := range results {
+			results[i] = probeResult{Why: "reserve socks port: " + err.Error()}
+		}
+		return results
+	}
+	apiPort, err := reserveProbeAPIPort()
+	if err != nil {
+		for i := range results {
+			results[i] = probeResult{Why: "reserve api port: " + err.Error()}
+		}
+		return results
+	}
+
+	logLevel := cfg.XrayLogLevel
+	root, err := buildBatchProbeSingboxRoot(proxies, socksPort, apiPort, bindIface, logLevel)
+	if err != nil {
+		for i := range results {
+			results[i] = probeResult{Why: "build batch config: " + err.Error()}
+		}
+		return results
+	}
+
+	raw, err := json.Marshal(root)
+	if err != nil {
+		for i := range results {
+			results[i] = probeResult{Why: "marshal batch config: " + err.Error()}
+		}
+		return results
+	}
+
+	tmpDir := probeTempDir(os.Getenv("MIR_TUNNEL_MODULE_DIR"))
+	cfgPath := filepath.Join(tmpDir, fmt.Sprintf("singbox_batch_%d.json", socksPort))
+	if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
+		for i := range results {
+			results[i] = probeResult{Why: "write batch config: " + err.Error()}
+		}
+		return results
+	}
+	// Оставляем batch config для диагностики (не удаляем).
+	// Последний файл всегда доступен в /data/local/tmp/singbox_batch_*.json
+
+	sbLogPath := filepath.Join(tmpDir, fmt.Sprintf("singbox_batch_%d.log", socksPort))
+	lf, err := os.Create(sbLogPath)
+	if err != nil {
+		for i := range results {
+			results[i] = probeResult{Why: "create batch log: " + err.Error()}
+		}
+		return results
+	}
+	// Оставляем batch log для диагностики.
+	defer func() {
+		lf.Close()
+	}()
+
+	cmd := exec.CommandContext(ctx, singboxBin, "run", "-c", cfgPath)
+	cmd.Stdout = lf
+	cmd.Stderr = lf
+	if err := cmd.Start(); err != nil {
+		for i := range results {
+			results[i] = probeResult{Why: fmt.Sprintf("batch sing-box start: %s", err.Error())}
+		}
+		return results
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	}()
+
+	startupWait := singboxProbeStartupWait(cfg)
+	if !waitProbeSocksListen(ctx, socksPort, time.Now().Add(startupWait)) {
+		tail := readLogTail(sbLogPath, 2000)
+		why := fmt.Sprintf("batch socks :%d not ready (sing-box %s)", socksPort, singboxBin)
+		if tail != "" {
+			why += ": " + tail
+		}
+		for i := range results {
+			results[i] = probeResult{Why: why}
+		}
+		return results
+	}
+
+	// Ждём clash API readiness.
+	apiAddr := fmt.Sprintf("127.0.0.1:%d", apiPort)
+	apiReady := false
+	for i := 0; i < 30; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		c, err := net.DialTimeout("tcp", apiAddr, 200*time.Millisecond)
+		if err == nil {
+			_ = c.Close()
+			apiReady = true
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !apiReady {
+		for i := range results {
+			results[i] = probeResult{Why: fmt.Sprintf("batch clash_api :%d not ready", apiPort)}
+		}
+		return results
+	}
+
+	probeURL := strings.TrimSpace(cfg.SocksProbeURL)
+	if probeURL == "" {
+		probeURL = "https://ipinfo.io/json"
+	}
+	delayMap, err := probeBatchViaClashAPI(ctx, "127.0.0.1", apiPort, probeURL, cfg.BatchProbeTimeoutMS)
+	if err != nil {
+		for i := range results {
+			results[i] = probeResult{Why: "batch delay: " + err.Error()}
+		}
+		return results
+	}
+
+	// direct всегда с delay 0 — пропускаем.
+	for i, v := range proxies {
+		tag := fmt.Sprintf("p%d", i+1)
+		delay, ok := delayMap[tag]
+		if !ok || delay <= 0 {
+			results[i] = probeResult{Why: fmt.Sprintf("batch delay=%d (tag=%s)", delay, tag)}
+			continue
+		}
+		results[i] = probeResult{
+			OK:   true,
+			MS:   float64(delay),
+			ExitIP: v.IP,
+		}
+	}
+
+	debugf("batch probe: %d proxies, %d passed, socks=%d api=%d", len(proxies), countPassed(results), socksPort, apiPort)
+	return results
+}
+
+func countPassed(results []probeResult) int {
+	n := 0
+	for _, r := range results {
+		if r.OK {
+			n++
+		}
+	}
+	return n
 }

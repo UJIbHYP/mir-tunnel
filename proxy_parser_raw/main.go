@@ -72,6 +72,12 @@ type fileConfig struct {
 	BoxSingboxServiceScript string `json:"box_singbox_service_script"`
 	// ProbeEngine: движок проверки узлов — xray (по умолчанию) или singbox; переопределение: query /refresh?probe_engine=sing-box|xray, env MIR_TUNNEL_PROBE_ENGINE.
 	ProbeEngine string `json:"probe_engine"`
+	// BatchProbeEnable: батч-пробинг — один sing-box с N outbound'ами + clash API delay (вместо N параллельных процессов).
+	BatchProbeEnable bool `json:"batch_probe_enable"`
+	// BatchProbeSize: сколько прокси в одном батче (по умолчанию 15; env MIR_TUNNEL_BATCH_PROBE_SIZE).
+	BatchProbeSize int `json:"batch_probe_size"`
+	// BatchProbeTimeoutMS: timeout одного батча на clash API delay endpoint (мс; по умолчанию 5000; env MIR_TUNNEL_BATCH_PROBE_TIMEOUT_MS).
+	BatchProbeTimeoutMS int `json:"batch_probe_timeout_ms"`
 	// SubscriptionUseTextproxy: скачивать подписки через Yandex turbopages (обход блокировок github raw и т.п.)
 	// — основной способ при отсутствии UP proxy0/tun0; при UP — финальный fallback после plain/bind/SOCKS.
 	SubscriptionUseTextproxy bool `json:"subscription_use_textproxy"`
@@ -156,6 +162,12 @@ func (c *fileConfig) defaults() {
 	}
 	if c.XrayLogLevel == "" {
 		c.XrayLogLevel = "warning"
+	}
+	if c.BatchProbeSize <= 0 {
+		c.BatchProbeSize = 15
+	}
+	if c.BatchProbeTimeoutMS <= 0 {
+		c.BatchProbeTimeoutMS = 5000
 	}
 	if c.TopOut <= 0 {
 		c.TopOut = 35
@@ -555,6 +567,7 @@ func refresh(ctx context.Context, moduleDir string, base *fileConfig, proxyURL, 
 	applyDefaultBoxSingboxIfTemplatePresent(moduleDir, &cfg)
 	cfg.defaults()
 	applyProbeEngineForRefresh(&cfg, probeQuery, moduleDir)
+	applyBatchProbeFromEnv(&cfg)
 	tunIfaces := listSubscriptionTunIfaces()
 	if strings.TrimSpace(moduleDir) != "" {
 		_ = os.Setenv("MIR_TUNNEL_MODULE_DIR", moduleDir)
@@ -740,6 +753,102 @@ func refresh(ctx context.Context, moduleDir string, base *fileConfig, proxyURL, 
 	st.setPhase(gen, "probe")
 	st.setProbeTotal(gen, totalXray)
 	var atomicTested, atomicOK atomic.Int32
+
+	// ─── Batch probe path: один sing-box + clash API delay ────────────────────
+	useBatch := cfg.BatchProbeEnable && probeUsesSingbox(&cfg)
+	if useBatch {
+		batchSize := cfg.BatchProbeSize
+		if batchSize <= 0 {
+			batchSize = 15
+		}
+		debugf("batch probe: enabled, size=%d, timeout=%dms, candidates=%d", batchSize, cfg.BatchProbeTimeoutMS, len(candidates))
+		if strings.TrimSpace(moduleDir) != "" {
+			runModuleNotifyUser(moduleDir, fmt.Sprintf("batch sing-box: проверка %d серверов (батчи по %d)…", totalXray, batchSize))
+		}
+
+		var passed []scoredLine
+		subUpdateDebounce := 8 * time.Second
+		var subUpdateMu sync.Mutex
+		var subUpdateLast time.Time
+
+		for batchIdx := 0; batchIdx < len(candidates); batchIdx += batchSize {
+			if ctx.Err() != nil {
+				break
+			}
+			end := batchIdx + batchSize
+			if end > len(candidates) {
+				end = len(candidates)
+			}
+			batch := candidates[batchIdx:end]
+			results := testBatchViaSingbox(ctx, singboxBin, batch, &cfg, bindIface)
+
+			for i, res := range results {
+				v := batch[i]
+			if res.OK {
+				passed = append(passed, scoredLine{line: v.Line, ms: res.MS, mbps: res.Mbps, exitIP: res.ExitIP, country: res.Country, countryCode: res.CountryCode, fromLocal: v.FromLocal})
+					n := len(passed)
+					pc := make([]scoredLine, n)
+					copy(pc, passed)
+
+					ictx, icancel := context.WithTimeout(ctx, renameGeoTimeout(n))
+					incr := RenderSubscriptionLinesFromCandidates(ictx, pc, cfg.TopOut, cfg.RussiaExitMax, bindIface, cfg.SkipExitCountryRename, cfg.SkipGeoIPLookup)
+					icancel()
+
+					subUpdateMu.Lock()
+					now := time.Now()
+					shouldUpdate := subUpdateLast.IsZero() || now.Sub(subUpdateLast) >= subUpdateDebounce
+					if shouldUpdate {
+						subUpdateLast = now
+					}
+					subUpdateMu.Unlock()
+					if shouldUpdate {
+						refreshUpdateSub(st, &cfg, incr, "", rawVlessTotal, totalXray, len(passed))
+					}
+					if cfg.outputModeConfFile() {
+						if pn := maybeWriteBoxSingboxConfigIncremental(&cfg, moduleDir, incr); pn > 0 && strings.TrimSpace(moduleDir) != "" {
+							runModuleNotifyUser(moduleDir, fmt.Sprintf("Box: %d узл. записан в config (restart в конце)", pn))
+						}
+					}
+					atomicOK.Add(1)
+					debugf("batch probe OK %s:%s %.0fms exitIP=%s", v.Host, v.Port, res.MS, res.ExitIP)
+				} else {
+					debugf("batch probe FAIL %s:%s — %s", v.Host, v.Port, res.Why)
+				}
+				atomicTested.Add(1)
+				st.incProbeTested(gen, res.OK)
+			}
+		}
+
+		if strings.TrimSpace(moduleDir) != "" {
+			runModuleNotifyUser(moduleDir, fmt.Sprintf("batch sing-box: завершено %d/%d, успешно %d", atomicTested.Load(), totalXray, atomicOK.Load()))
+		}
+		st.setPhase(gen, "write")
+		if err := ctx.Err(); err != nil {
+			return
+		}
+
+		if len(passed) == 0 {
+			debugf("batch probe: none of %d candidates passed, falling back to regular probe", len(candidates))
+			if strings.TrimSpace(moduleDir) != "" {
+				runModuleNotifyUser(moduleDir, fmt.Sprintf("batch sing-box: 0/%d прошли, fallback на %s…", len(candidates), probeHumanLabel(&cfg)))
+			}
+			// Fall through to regular non-batch probing below.
+		} else {
+			subCtx, subCancel := context.WithTimeout(ctx, renameGeoTimeout(len(passed)))
+			_, finalLines, _ := pickSortAndRenameAll(subCtx, passed, cfg.TopOut, cfg.RussiaExitMax, bindIface, cfg.SkipExitCountryRename, cfg.SkipGeoIPLookup)
+			subCancel()
+			refreshUpdateSub(st, &cfg, finalLines, "", len(all), len(candidates), len(passed))
+			if cfg.outputModeConfFile() {
+				maybeWriteBoxSingboxConfig(&cfg, moduleDir, finalLines, true)
+			}
+			log.Printf("refresh ok: modes=sub:%v conf_file:%v probe_engine=%s(batch) passed=%d/%d sub_vless=%d top_out=%d",
+				cfg.outputModeSub(), cfg.outputModeConfFile(), cfg.ProbeEngine,
+				len(passed), len(candidates), len(finalLines), cfg.TopOut)
+			debugf("refresh done batch sub_vless=%d top_out=%d", len(finalLines), cfg.TopOut)
+			return
+		}
+	}
+	// ─── End batch probe path ──────────────────────────────────────────────────
 
 	jobs := make(chan *Vless)
 	var wg sync.WaitGroup

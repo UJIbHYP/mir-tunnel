@@ -251,11 +251,16 @@ func vlessToSingboxOutbound(v *Vless, tag string) (map[string]any, error) {
 	}
 	applySingboxDialToggles(out)
 	if flow := strings.TrimSpace(p["flow"]); flow != "" {
-		out["flow"] = flow
+		// sing-box поддерживает только xtls-rprx-vision; другие значения вызывают FATAL.
+		switch flow {
+		case "xtls-rprx-vision":
+			out["flow"] = flow
+		default:
+			// пропускаем неподдерживаемые flow (xtls-rprx-vision-udp443 и т.д.)
+		}
 	}
-	if encryption != "" && encryption != "none" {
-		out["encryption"] = encryption
-	}
+	// encryption: sing-box vless не имеет этого поля; не добавляем.
+	_ = encryption
 
 	switch network {
 	case "tcp", "udp", "tcp,udp":
@@ -281,7 +286,10 @@ func vlessToSingboxOutbound(v *Vless, tag string) (map[string]any, error) {
 		tls["server_name"] = sni
 
 		if fp := strings.TrimSpace(p["fp"]); fp != "" {
-			tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
+			fpLower := strings.ToLower(fp)
+			if knownSingboxFingerprints[fpLower] {
+				tls["utls"] = map[string]any{"enabled": true, "fingerprint": fpLower}
+			}
 		} else if security == "reality" {
 			tls["utls"] = map[string]any{"enabled": true, "fingerprint": "chrome"}
 		}
@@ -426,6 +434,7 @@ func buildBoxOutbounds(lines []string, preferredDefault string) ([]any, error) {
 			log.Printf("mir-tunnel box sing-box: пропуск строки: %v", err)
 			continue
 		}
+		sanitizeSingboxOutbound(m)
 		tags = append(tags, tag)
 		proxies = append(proxies, m)
 	}

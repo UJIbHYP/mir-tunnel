@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net"
 	"strconv"
@@ -11,6 +12,58 @@ func applySingboxDialToggles(out map[string]any) {
 	out["tcp_fast_open"] = true
 	out["tcp_multi_path"] = true
 	out["udp_fragment"] = true
+}
+
+// knownSingboxFingerprints: валидные значения uTLS fingerprint для sing-box.
+var knownSingboxFingerprints = map[string]bool{
+	"chrome": true, "firefox": true, "edge": true, "safari": true,
+	"360": true, "qq": true, "ios": true, "android": true,
+	"random": true, "randomized": true,
+}
+
+// sanitizeSingboxOutbound: исправляет outbound перед добавлением в batch-конфиг.
+// Убирает/валидирует поля, которые крашат sing-box (panic/FATAL).
+func sanitizeSingboxOutbound(out map[string]any) {
+	// flow: только xtls-rprx-vision
+	if f, ok := out["flow"].(string); ok {
+		if f != "xtls-rprx-vision" {
+			delete(out, "flow")
+		}
+	}
+
+	// encryption: sing-box vless не имеет этого поля
+	delete(out, "encryption")
+
+	// packet_encoding: sing-box 1.14 не поддерживает это поле на outbound → FATAL
+	delete(out, "packet_encoding")
+
+	// tls.fingerprint: валидные значения, всегда lowercase
+	if tls, ok := out["tls"].(map[string]any); ok {
+		if utls, ok := tls["utls"].(map[string]any); ok {
+			if fp, ok := utls["fingerprint"].(string); ok {
+				fpLower := strings.ToLower(strings.TrimSpace(fp))
+				if knownSingboxFingerprints[fpLower] {
+					utls["fingerprint"] = fpLower
+				} else {
+					delete(utls, "fingerprint")
+				}
+			}
+		}
+		// reality.public_key: X25519 keys = exactly 32 bytes raw after base64 decode
+		if reality, ok := tls["reality"].(map[string]any); ok {
+			if pbk, ok := reality["public_key"].(string); ok {
+				valid := false
+				if raw, err := base64.RawURLEncoding.DecodeString(pbk); err == nil && len(raw) == 32 {
+					valid = true
+				} else if raw, err := base64.StdEncoding.DecodeString(pbk); err == nil && len(raw) == 32 {
+					valid = true
+				}
+				if !valid {
+					delete(tls, "reality")
+				}
+			}
+		}
+	}
 }
 
 // proxyToSingboxOutbound: vless / hysteria2 / trojan URI → sing-box outbound.
@@ -141,7 +194,10 @@ func singboxTLSFromQuery(p map[string]string, host string, allowReality bool) (m
 	}
 	tls["server_name"] = sni
 	if fp := strings.TrimSpace(p["fp"]); fp != "" {
-		tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
+		fpLower := strings.ToLower(fp)
+		if knownSingboxFingerprints[fpLower] {
+			tls["utls"] = map[string]any{"enabled": true, "fingerprint": fpLower}
+		}
 	}
 	if alpn := strings.TrimSpace(p["alpn"]); alpn != "" {
 		var al []any

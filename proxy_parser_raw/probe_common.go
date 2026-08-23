@@ -68,6 +68,16 @@ func reserveProbeSocksPort() (int, error) {
 	return port, nil
 }
 
+func reserveProbeAPIPort() (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port, nil
+}
+
 func waitProbeSocksListen(ctx context.Context, socksPort int, until time.Time) bool {
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(socksPort))
 	for time.Now().Before(until) {

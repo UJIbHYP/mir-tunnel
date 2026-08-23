@@ -180,6 +180,13 @@ func mergeUserConfig(dst, src *fileConfig) {
 	if strings.TrimSpace(src.ProbeEngine) != "" {
 		dst.ProbeEngine = strings.TrimSpace(src.ProbeEngine)
 	}
+	dst.BatchProbeEnable = src.BatchProbeEnable
+	if src.BatchProbeSize > 0 {
+		dst.BatchProbeSize = src.BatchProbeSize
+	}
+	if src.BatchProbeTimeoutMS > 0 {
+		dst.BatchProbeTimeoutMS = src.BatchProbeTimeoutMS
+	}
 	dst.SubscriptionUseTextproxy = src.SubscriptionUseTextproxy
 	if strings.TrimSpace(src.SubscriptionTextproxyLang) != "" {
 		dst.SubscriptionTextproxyLang = strings.TrimSpace(src.SubscriptionTextproxyLang)
@@ -339,6 +346,9 @@ func defaultRuntimeConfig(moduleDir string) fileConfig {
 		BoxSingboxTemplate:       "box_config_template.json",
 		BoxSingboxOutput:         "/data/adb/box/sing-box/config.json",
 		BoxSingboxServiceScript:  "/data/adb/box/scripts/box.service",
+		BatchProbeEnable:         false,
+		BatchProbeSize:           15,
+		BatchProbeTimeoutMS:      5000,
 	}
 }
 
